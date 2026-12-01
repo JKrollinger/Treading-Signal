@@ -1,0 +1,8 @@
+# Vembit: Session Range Breakout ค่าตั้งต้น กรอบ 2 ชั่วโมงแรกนับจาก 00:00 UTC ปิดไม้เมื่อจบรอบวัน
+# ต่างจากของเขาเล็กน้อย: ที่นี่เข้าซ้ำได้ถ้าราคายังอยู่นอกกรอบหลังไม้ก่อนหน้าปิดไปแล้ว
+name: session_range_breakout
+long: close > session_high(0,2)
+short: close < session_low(0,2)
+opposite: on
+exit hour: 0
+stop loss: 3

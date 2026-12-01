@@ -1,0 +1,6 @@
+# Vembit: MACD Momentum ค่าตั้งต้น 12 / 26 / 9 ไม่ใช้ตัวกรองเส้นศูนย์
+name: macd_momentum
+long: macd(12,26,9) crosses_above macd_signal(12,26,9)
+short: macd(12,26,9) crosses_below macd_signal(12,26,9)
+opposite: on
+stop loss: 3

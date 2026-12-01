@@ -161,9 +161,10 @@ def load_mt5_hourly(symbol: str, days: int = 730) -> pd.DataFrame:
     return out
 
 
-def load_mt5_bars(symbol: str, timeframe: str = "M5", count: int = 99_999) -> pd.DataFrame:
+def load_mt5_bars(symbol: str, timeframe: str = "M5", count: int = 99_999, volume: bool = False) -> pd.DataFrame:
     """The latest ``count`` bars of any MT5 timeframe (the terminal keeps at most its
-    "max bars in chart", 100,000 by default, so M5 reaches back about 16 months)."""
+    "max bars in chart", 100,000 by default, so M5 reaches back about 16 months).
+    ``volume`` adds each bar's tick count and its spread in points."""
     from . import mt5_source
 
     if not mt5_source.connect():
@@ -175,7 +176,7 @@ def load_mt5_bars(symbol: str, timeframe: str = "M5", count: int = 99_999) -> pd
         return pd.DataFrame()
     df = pd.DataFrame(rates)
     df.index = pd.to_datetime(df["time"], unit="s")          # naive = server time
-    out = df[["open", "high", "low", "close"]].copy()
+    out = df[["open", "high", "low", "close"] + (["tick_volume", "spread"] if volume else [])].copy()
     out.attrs["tz_offset_hours"] = mt5_source.server_offset_hours()
     return out
 

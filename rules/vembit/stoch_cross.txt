@@ -1,0 +1,8 @@
+# Vembit: Stochastic Crossover ค่าตั้งต้น 14 / 3 / 3 โซน 20 และ 80
+name: stoch_cross
+long: stoch_k(14,3,3) crosses_above stoch_d(14,3,3) and stoch_k(14,3,3) < 20
+short: stoch_k(14,3,3) crosses_below stoch_d(14,3,3) and stoch_k(14,3,3) > 80
+exit long: stoch_k(14,3,3) >= 80
+exit short: stoch_k(14,3,3) <= 20
+opposite: on
+stop loss: 3

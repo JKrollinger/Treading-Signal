@@ -1,0 +1,9 @@
+# Vembit: Z-Score Reversion ค่าตั้งต้น 50 แท่ง เข้าที่ 2 ส่วนเบี่ยงเบน ออกที่ค่าเฉลี่ย
+# เขียนด้วยแถบ Bollinger 50 แท่ง ซึ่งเป็นสูตรเดียวกับ z-score
+name: zscore_revert
+long: close < bb_lower(50,2)
+short: close > bb_upper(50,2)
+exit long: close >= bb_mid(50,2)
+exit short: close <= bb_mid(50,2)
+opposite: on
+stop loss: 4

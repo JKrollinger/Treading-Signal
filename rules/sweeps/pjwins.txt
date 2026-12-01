@@ -1,0 +1,13 @@
+# สวีปกฎสแกลป์ของ pj.wins (ส่วนที่ภาษากฎของ Vembit เขียนได้ ดู rules/pjwins_reduced.txt)
+# ลองเกณฑ์ ADX ระดับ RSI(7) ที่ใช้เป็นจุดเข้า และคู่ stop loss / take profit
+name: pjwins
+long: close > ema(200) and ema(9) > ema(21) and adx(14) > {adx} and plus_di(14) > minus_di(14) and rsi(7) crosses_above {buy}
+short: close < ema(200) and ema(9) < ema(21) and adx(14) > {adx} and minus_di(14) > plus_di(14) and rsi(7) crosses_below {sell}
+exit long: close crosses_below ema(21) or rsi(7) > 80 or adx(14) < 16
+exit short: close crosses_above ema(21) or rsi(7) < 20 or adx(14) < 16
+opposite: on
+stop loss: {sl}
+take profit: {tp}
+sweep adx: 20, 25, 30
+sweep buy, sell: 30/70, 40/60, 50/50
+sweep sl, tp: 0.15/0.25, 0.3/0.5, 0.3/0.9, 0.6/1.2

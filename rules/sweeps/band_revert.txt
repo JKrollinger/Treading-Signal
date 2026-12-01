@@ -1,0 +1,12 @@
+# สวีปกฎสวนกลับที่แถบ Bollinger (ตระกูลที่วินเรทสูง 60-67% แต่ขาดทุนรวมในการทดสอบก่อนหน้า)
+# ลองความยาวแถบ ความกว้างแถบ และระยะ stop loss ออกที่เส้นกลางเหมือนของ Vembit
+name: band_revert
+long: close < bb_lower({n},{k})
+short: close > bb_upper({n},{k})
+exit long: close >= bb_mid({n},{k})
+exit short: close <= bb_mid({n},{k})
+opposite: on
+stop loss: {sl}
+sweep n: 20, 50
+sweep k: 2, 2.5, 3
+sweep sl: 0.3, 0.6, 1.2, 2.5

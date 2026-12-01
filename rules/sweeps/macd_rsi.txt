@@ -1,0 +1,12 @@
+# สวีปกฎ MACD + RSI Confluence ของ Vembit (ชุดที่นิ่งที่สุดบนทอง H1 ในการทดสอบ 12 กลยุทธ์สำเร็จรูป)
+# คำถาม: ค่าตั้งต้น 12/26 เพดาน 70 เป็นช่วงค่าที่ได้ผลใกล้กัน หรือเป็นยอดที่โดดขึ้นมาค่าเดียว
+name: macd_rsi
+long: macd({fast},{slow},9) crosses_above macd_signal({fast},{slow},9) and rsi(14) > 50 and rsi(14) < {cap}
+short: macd({fast},{slow},9) crosses_below macd_signal({fast},{slow},9) and rsi(14) < 50 and rsi(14) > {floor}
+exit long: macd({fast},{slow},9) crosses_below macd_signal({fast},{slow},9)
+exit short: macd({fast},{slow},9) crosses_above macd_signal({fast},{slow},9)
+opposite: on
+stop loss: {sl}
+sweep fast, slow: 8/17, 12/26, 16/35, 24/52
+sweep cap, floor: 65/35, 70/30, 75/25, 80/20
+sweep sl: 2, 3, 4

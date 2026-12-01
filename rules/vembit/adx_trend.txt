@@ -1,0 +1,9 @@
+# Vembit: ADX Trend Filter ค่าตั้งต้น EMA 20 / 50, ADX 14 ต้องเกิน 25
+# ต่างจากของเขาเล็กน้อย: ของเขาเข้าเฉพาะแท่งที่สามเงื่อนไขเพิ่งตรงกัน
+name: adx_trend
+long: ema(20) > ema(50) and adx(14) > 25 and plus_di(14) > minus_di(14)
+short: ema(20) < ema(50) and adx(14) > 25 and minus_di(14) > plus_di(14)
+exit long: ema(20) crosses_below ema(50)
+exit short: ema(20) crosses_above ema(50)
+opposite: on
+stop loss: 3

@@ -1,0 +1,11 @@
+# กฎของ pj.wins ตามที่ AI ของ Vembit แปลงให้จริง (ลองใน AI Desk เมื่อ 2026-11-28)
+# AI ตัดออก 3 ข้อ: Close เทียบ VWAP, ATR/Close > 0.05% และ "ไม่เข้าชั่วโมงแรก" เพราะกฎหนึ่งข้อรับได้ไม่เกิน 6 เงื่อนไข
+# และใช้ SL/TP ของคริปโต (0.3% / 0.5%) กับทุกตลาดรวมทั้งทอง
+name: pjwins_as_vembit_wrote
+long: close > ema(200) and ema(9) > ema(21) and adx(14) > 20 and plus_di(14) > minus_di(14) and rsi(7) crosses_above 40 and weekday <= 5
+short: close < ema(200) and ema(9) < ema(21) and adx(14) > 20 and minus_di(14) > plus_di(14) and rsi(7) crosses_below 60 and weekday <= 5
+exit long: close crosses_below ema(21) or rsi(7) > 80 or adx(14) < 16
+exit short: close crosses_above ema(21) or rsi(7) < 20 or adx(14) < 16
+opposite: on
+stop loss: 0.3
+take profit: 0.5

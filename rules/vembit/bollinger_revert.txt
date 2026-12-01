@@ -1,0 +1,8 @@
+# Vembit: Bollinger Mean Reversion ค่าตั้งต้น 20 แท่ง 2 ส่วนเบี่ยงเบน ออกที่เส้นกลาง
+name: bollinger_revert
+long: close < bb_lower(20,2)
+short: close > bb_upper(20,2)
+exit long: close >= bb_mid(20,2)
+exit short: close <= bb_mid(20,2)
+opposite: on
+stop loss: 2.5

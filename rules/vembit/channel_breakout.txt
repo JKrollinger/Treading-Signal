@@ -1,0 +1,8 @@
+# Vembit: Channel Breakout ค่าตั้งต้น เข้า 20 แท่ง ออก 10 แท่ง
+name: channel_breakout
+long: close > donchian_high(20)
+short: close < donchian_low(20)
+exit long: close < donchian_low(10)
+exit short: close > donchian_high(10)
+opposite: on
+stop loss: 4

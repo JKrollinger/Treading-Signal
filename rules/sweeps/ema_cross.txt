@@ -1,0 +1,12 @@
+# สวีปกฎตั้งต้นของ Custom Rules ใน Vembit: EMA สองเส้นตัดกัน มี RSI 14 ยืนยันฝั่ง
+# ลองระยะของ EMA ทั้งสองเส้นและระยะ stop loss  รันด้วย: python rule_sweep.py rules/sweeps/ema_cross.txt
+name: ema_cross
+long: ema({fast}) crosses_above ema({slow}) and rsi(14) > 50
+short: ema({fast}) crosses_below ema({slow}) and rsi(14) < 50
+opposite: on
+stop loss: {sl}
+take profit: 0
+sweep fast: 5, 9, 13, 21
+sweep slow: 21, 34, 55, 100
+sweep sl: 1, 2, 3
+where: fast < slow

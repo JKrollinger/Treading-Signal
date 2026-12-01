@@ -1,0 +1,9 @@
+# กฎ EMA 20/50 ที่เขียนให้ Vembit AI Desk (ทอง M15) ชุดเดียวกับ backtest_vembit_ema.py
+name: vembit_ema2050
+long: close > ema(50) and close crosses_above ema(20)
+short: close < ema(50) and close crosses_below ema(20)
+exit long: close < ema(20)
+exit short: close > ema(20)
+opposite: on
+stop loss: 0.30
+take profit: 0.60

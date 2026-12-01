@@ -1,0 +1,8 @@
+# Vembit: MACD + RSI Confluence ค่าตั้งต้น MACD 12 / 26 / 9, RSI 14 เพดาน 70
+name: macd_rsi
+long: macd(12,26,9) crosses_above macd_signal(12,26,9) and rsi(14) > 50 and rsi(14) < 70
+short: macd(12,26,9) crosses_below macd_signal(12,26,9) and rsi(14) < 50 and rsi(14) > 30
+exit long: macd(12,26,9) crosses_below macd_signal(12,26,9)
+exit short: macd(12,26,9) crosses_above macd_signal(12,26,9)
+opposite: on
+stop loss: 3

@@ -1,0 +1,9 @@
+# Vembit: Triple EMA Alignment ค่าตั้งต้น 8 / 21 / 55 ออกเมื่อเส้นเร็วตัดกลับผ่านเส้นกลาง
+# ต่างจากของเขาเล็กน้อย: ของเขาเข้าเฉพาะแท่งที่เส้นเพิ่งเรียงตัว ที่นี่เข้าได้ทุกครั้งที่เส้นยังเรียงอยู่และไม่มีไม้ค้าง
+name: triple_ema
+long: ema(8) > ema(21) and ema(21) > ema(55)
+short: ema(8) < ema(21) and ema(21) < ema(55)
+exit long: ema(8) crosses_below ema(21)
+exit short: ema(8) crosses_above ema(21)
+opposite: on
+stop loss: 3

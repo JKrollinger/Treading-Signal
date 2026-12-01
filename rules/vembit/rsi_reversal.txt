@@ -1,0 +1,8 @@
+# Vembit: RSI Reversal ค่าตั้งต้น RSI 14 ซื้อใต้ 30 ขายเหนือ 70 ออกที่ 50
+name: rsi_reversal
+long: rsi(14) < 30
+short: rsi(14) > 70
+exit long: rsi(14) >= 50
+exit short: rsi(14) <= 50
+opposite: on
+stop loss: 4

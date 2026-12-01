@@ -1,0 +1,8 @@
+# กฎตั้งต้นของ Custom Rules ใน Vembit: EMA 9 ตัด EMA 21 โดยมี RSI 14 ยืนยันฝั่ง
+# ค่าตั้งต้นของเขา: stop loss 3% ไม่ตั้ง take profit สัญญาณฝั่งตรงข้ามปิดไม้และกลับฝั่ง
+name: ema9_21_rsi
+long: ema(9) crosses_above ema(21) and rsi(14) > 50
+short: ema(9) crosses_below ema(21) and rsi(14) < 50
+opposite: on
+stop loss: 3
+take profit: 0

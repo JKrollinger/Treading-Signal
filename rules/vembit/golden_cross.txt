@@ -1,0 +1,6 @@
+# Vembit: Golden Cross ค่าตั้งต้น SMA 50 / 200
+name: golden_cross
+long: sma(50) crosses_above sma(200)
+short: sma(50) crosses_below sma(200)
+opposite: on
+stop loss: 3
