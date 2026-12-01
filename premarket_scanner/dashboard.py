@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import config, dashboard_auth, decision_log, ea_bridge, readiness, scalp_coach, filters, mt5_source, risk_gate
+from . import config, dashboard_auth, decision_log, ea_bridge, market_card, paper, readiness, scalp_coach, filters, mt5_source, risk_gate
 from . import trade_journal as journal
 from .special import display_name
 
@@ -60,16 +60,29 @@ form{width:min(340px,calc(100vw - 32px));padding:26px;border:1px solid #77592f;b
 h1{font-size:19px;margin:0 0 4px;color:#ebbd65;letter-spacing:.5px}p{margin:0 0 18px;color:#8f969f;font-size:12px}
 input{width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #685332;background:#12181d;color:#f2e4cb;font-size:15px}
 button{width:100%;margin-top:12px;padding:11px;border-radius:8px;border:1px solid #806038;background:linear-gradient(110deg,#b58a45,#483419);color:#fff8e9;font-size:14px;cursor:pointer}
-.err{margin:12px 0 0;color:#ff8d96;font-size:12px}</style></head><body>
+.err{margin:12px 0 0;color:#ff8d96;font-size:12px}.ok{margin:12px 0 0;color:#7be0a8;font-size:12px}
+label{display:block;margin:12px 0 5px;color:#b7c1ca;font-size:12px}
+.alt{display:block;margin-top:16px;text-align:center;color:#d9b676;font-size:12px}</style></head><body>
 <form method="post" action="/login"><h1>GOLD TERMINAL</h1><p>ใส่รหัสผ่านเพื่อเปิดแดชบอร์ด</p>
 <input type="password" name="password" autocomplete="current-password" aria-label="รหัสผ่าน" autofocus required>
-<button type="submit">เข้าสู่ระบบ</button>__ERROR__</form></body></html>"""
+<button type="submit">เข้าสู่ระบบ</button>__ERROR__<a class="alt" href="/forgot">ลืมรหัสผ่าน?</a></form></body></html>"""
+_AUTH_HEAD, _AUTH_FORM = LOGIN_PAGE.split('<form method="post" action="/login">', 1)[0], '<form method="post" action="%s">'
+FORGOT_PAGE = _AUTH_HEAD.replace("เข้าสู่ระบบ</title>", "ลืมรหัสผ่าน</title>") + _AUTH_FORM % "/forgot" + """<h1>ลืมรหัสผ่าน</h1>
+<p>ระบบจะส่งรหัสยืนยัน 8 หลักไปที่ Telegram ของเจ้าของบอท รหัสใช้ได้ 10 นาที</p>
+<button type="submit" autofocus>ส่งรหัสยืนยันไปที่ Telegram</button>__ERROR__<a class="alt" href="/">กลับไปหน้าเข้าสู่ระบบ</a></form></body></html>"""
+RESET_PAGE = _AUTH_HEAD.replace("เข้าสู่ระบบ</title>", "ตั้งรหัสผ่านใหม่</title>") + _AUTH_FORM % "/reset" + """<h1>ตั้งรหัสผ่านใหม่</h1>
+<p>ใส่รหัสยืนยันที่ได้รับทาง Telegram แล้วตั้งรหัสผ่านใหม่ (อย่างน้อย __MIN__ ตัวอักษร)</p>
+<label for="code">รหัสยืนยัน 8 หลัก</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" autofocus required>
+<label for="pw">รหัสผ่านใหม่</label><input id="pw" type="password" name="password" autocomplete="new-password" minlength="__MIN__" required>
+<label for="pw2">รหัสผ่านใหม่อีกครั้ง</label><input id="pw2" type="password" name="password2" autocomplete="new-password" minlength="__MIN__" required>
+<button type="submit">บันทึกรหัสผ่านใหม่</button>__ERROR__<a class="alt" href="/forgot">ขอรหัสยืนยันใหม่</a></form></body></html>""".replace("__MIN__", str(dashboard_auth.MIN_LENGTH))
 EA_ONLINE_S = 60                # heartbeat younger than this: the EA is on a chart and running
 LIVE_POLL_S = 1.0
 CLOSED_POLL_S = 10.0            # MT5 closed: look for it now and then (it is never started from here)
 SYNC_EVERY_S = 20.0
 WATCH_EVERY_S = 5.0
 BARS_CACHE_S = 0.5
+CARD_CACHE_S = 15.0             # the analysis card reads finished bars: it need not be redone every second
 CONFIRM_MAX_AGE_S = 30 * 60    # the web confirm button works this long after a signal
 CONFIRM_MAX_DRIFT_R = 0.5      # ... and only while price is within this many R of the signal's entry
 STALE_TICK_S = 180              # no tick for this long: the market is treated as closed
@@ -99,6 +112,7 @@ class Hub:
         self.settings = _settings()
         self.risk: dict = {"enabled": config.RISK_GATE_ENABLED}
         self.plan_cache: dict = {}
+        self.card_cache: dict[tuple, tuple[float, dict]] = {}
         self.last_risk = 0.0
         self.stop = threading.Event()
         login = journal.latest_login()
@@ -163,7 +177,8 @@ class Hub:
                 self.last_risk = now
                 try:
                     self.risk = risk_gate.tick(acc.login, float(acc.balance), float(acc.equity),
-                                               journal.closed_totals(doc)["today"], doc=doc, folder=self._ea_folder())
+                                               journal.closed_totals(doc)["today"], doc=doc, folder=self._ea_folder(),
+                                               positions=rows)
                     ea_bridge.mirror_halt(self._ea_folder())
                 except Exception:  # noqa: BLE001
                     log.exception("risk gate failed")
@@ -402,6 +417,30 @@ class Hub:
         return {"ok": True, "symbol": symbol, "tf": tf, "digits": digits, "name": display_name(symbol, True), "bars": bars,
                 "levels": levels, "sma": sma, "markers": marks, "scalp": scalp}
 
+    def card(self, symbol: str, tf: str) -> dict:
+        """The analysis card (market_card) of one symbol and timeframe, from this terminal's bars."""
+        key = (symbol, tf)
+        cached = self.card_cache.get(key)
+        if cached is not None and time.monotonic() - cached[0] < CARD_CACHE_S:
+            return cached[1]
+        name = display_name(symbol, True)
+        rows = self._bars(symbol, tf, market_card.BARS)
+        if rows is None:
+            why = "MT5 ปิดอยู่ การ์ดอ่านแท่งราคาจาก MT5" if not self.state.get("connected") else "ไม่มีแท่งราคาของสัญลักษณ์นี้"
+            return {"ok": False, "symbol": symbol, "name": name, "timeframe": tf, "note": market_card.NOTE_TH, "reason": why}
+        with self.lock:
+            mt5 = mt5_source._mt5()
+            info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
+            daily = journal._daily(mt5, symbol, self.daily_cache)
+        seen = journal.server_to_utc(int(tick.time)) if tick is not None and tick.time else None
+        card = market_card.build(market_card.from_rows(rows), market_card.from_rates(daily), symbol=symbol, timeframe=tf,
+                                 last_tick=seen, price=float(tick.bid) if tick is not None and tick.bid else None,
+                                 digits=int(info.digits) if info is not None else 2, name=name)
+        card["context"] = market_card.context(symbol)          # reads a file and the news calendar: not under the lock
+        card = market_card.plain(card)
+        self.card_cache[key] = (time.monotonic(), card)
+        return card
+
     def _levels(self, mt5, symbol: str) -> dict:
         rates = journal._daily(mt5, symbol, self.daily_cache)
         if rates is None or len(rates) < 2:
@@ -571,6 +610,10 @@ def _settings() -> dict:
         "news_blackout_min": c.NEWS_BLACKOUT_MIN, "daytrade_enabled": c.DAYTRADE_ENABLED,
         "daytrade_symbols": list(c.DAYTRADE_SYMBOLS), "stocks_enabled": c.STOCKS_ENABLED,
         "spread_limit_pct": c.RISK_MAX_SPREAD_PCT if c.RISK_GATE_ENABLED else 0, "ea_enabled": c.EA_BRIDGE_ENABLED, "ea_risk_pct": c.EA_RISK_PCT, "ea_tp_r": c.EA_TP_R, "autostart": c.MT5_AUTOSTART,
+        "daily_limit_pct": c.RISK_DAILY_LOSS_PCT if c.RISK_GATE_ENABLED else 0,
+        "budget_check": bool(c.RISK_GATE_ENABLED and c.RISK_BUDGET_CHECK and c.RISK_DAILY_LOSS_PCT > 0),
+        "max_open": c.RISK_MAX_OPEN if c.RISK_GATE_ENABLED else 0,
+        "loss_streak": c.RISK_LOSS_STREAK if c.RISK_GATE_ENABLED and c.RISK_COOLDOWN_MIN > 0 else 0, "cooldown_min": c.RISK_COOLDOWN_MIN,
     }
 
 
@@ -631,6 +674,7 @@ class _Handler(BaseHTTPRequestHandler):
     hub: Hub
     remote = False                  # True on the port behind the tunnel: every request needs a session
     sessions: dashboard_auth.Sessions | None = None
+    reset: dashboard_auth.Reset | None = None
 
     def _send(self, status: int, body: bytes, kind: str, cache: bool = False, extra: dict | None = None) -> None:
         self.send_response(status)
@@ -664,9 +708,59 @@ class _Handler(BaseHTTPRequestHandler):
     def _signed_in(self) -> bool:
         return self.sessions is not None and self.sessions.valid(self._token())
 
-    def _login_page(self, status: int = 200, error: str = "") -> None:
-        note = f'<div class="err">{error}</div>' if error else ""
-        self._send(status, LOGIN_PAGE.replace("__ERROR__", note).encode("utf-8"), "text/html; charset=utf-8")
+    def _auth_page(self, page: str, status: int = 200, error: str = "", done: str = "") -> None:
+        note = f'<div class="err">{error}</div>' if error else f'<div class="ok">{done}</div>' if done else ""
+        self._send(status, page.replace("__ERROR__", note).encode("utf-8"), "text/html; charset=utf-8")
+
+    def _login_page(self, status: int = 200, error: str = "", done: str = "") -> None:
+        self._auth_page(LOGIN_PAGE, status, error, done)
+
+    def _forgot(self) -> None:
+        """Send a one-time code to the owner's Telegram chat, then ask for it."""
+        who = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]
+        code = self.reset.issue()
+        if code is None:
+            wait = self.reset.wait_for()
+            if self.reset.pending():
+                self._auth_page(RESET_PAGE, 429, f"ส่งรหัสยืนยันไปแล้ว ดูใน Telegram หรือขอรหัสใหม่ได้ในอีก {wait} วินาที")
+            else:
+                self._auth_page(FORGOT_PAGE, 429, f"ขอรหัสยืนยันใหม่ได้ในอีก {wait} วินาที")
+            return
+        log.warning("dashboard: password reset code asked for from %s", who)
+        sent = _tell_owner(f"🔑 รหัสยืนยันสำหรับตั้งรหัสผ่านแดชบอร์ดใหม่: {code}\n"
+                           f"ใช้ได้ {dashboard_auth.RESET_VALID_S // 60} นาที อย่าส่งรหัสนี้ให้ใคร "
+                           "ถ้าคุณไม่ได้กดลืมรหัสผ่าน ไม่ต้องทำอะไร รหัสผ่านเดิมยังใช้ได้")
+        if not sent:
+            self.reset.cancel()
+            self._auth_page(FORGOT_PAGE, 503, "ส่งรหัสยืนยันทาง Telegram ไม่สำเร็จ ลองใหม่อีกครั้ง "
+                                              "หรือตั้งรหัสผ่านใหม่ที่เครื่อง PC ด้วย python dashboard_password.py")
+            return
+        self._auth_page(RESET_PAGE, done="ส่งรหัสยืนยันไปที่ Telegram ของเจ้าของบอทแล้ว")
+
+    def _reset(self, length: int) -> None:
+        who = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]
+        form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+        code, password = ((form.get(k) or [""])[0] for k in ("code", "password"))
+        if password != (form.get("password2") or [""])[0]:
+            self._auth_page(RESET_PAGE, 400, "รหัสผ่านใหม่สองช่องไม่ตรงกัน")
+            return
+        result = self.reset.redeem(code, password)
+        if result == "weak":
+            self._auth_page(RESET_PAGE, 400, f"รหัสผ่านใหม่ต้องมีอย่างน้อย {dashboard_auth.MIN_LENGTH} ตัวอักษร")
+        elif result == "wrong":
+            time.sleep(1.0)
+            log.warning("dashboard: wrong password reset code from %s", who)
+            self._auth_page(RESET_PAGE, 401, "รหัสยืนยันไม่ถูกต้อง")
+        elif result == "expired":
+            time.sleep(1.0)
+            log.warning("dashboard: password reset refused from %s (no valid code)", who)
+            self._auth_page(FORGOT_PAGE, 401, "รหัสยืนยันหมดอายุหรือใส่ผิดเกินกำหนด กรุณาขอรหัสใหม่")
+        else:
+            self.sessions.sign_out_all()
+            log.warning("dashboard: password changed with a reset code from %s", who)
+            _tell_owner("✅ ตั้งรหัสผ่านแดชบอร์ดใหม่ผ่านปุ่มลืมรหัสผ่านแล้ว ทุกอุปกรณ์ต้องเข้าสู่ระบบใหม่ "
+                        "ถ้าไม่ใช่คุณ ให้ตั้งรหัสผ่านใหม่ที่เครื่อง PC (python dashboard_password.py) แล้วรีสตาร์ตบอททันที")
+            self._login_page(done="ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลย")
 
     def _login(self, length: int) -> None:
         who = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]
@@ -695,6 +789,10 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._signed_in():
                 if url.path.startswith(("/api/", "/static/")):
                     self._json(401, {"ok": False, "error": "sign in"})
+                elif url.path == "/forgot":
+                    self._auth_page(FORGOT_PAGE)
+                elif url.path == "/reset":
+                    self._auth_page(RESET_PAGE if self.reset.pending() else FORGOT_PAGE)
                 else:
                     self._login_page()
                 return
@@ -724,6 +822,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, self.hub.chart(symbol, tf, max(50, min(int(q.get("count") or 800), 5000))))
             elif url.path == "/api/journal":
                 self._json(200, self.hub.journal(q.get("period", "all"), q.get("symbol", ""), q.get("origin", "")))
+            elif url.path == "/api/card":
+                symbol, tf = q.get("symbol") or "", q.get("tf") or "M15"
+                if not SYMBOL_RE.match(symbol) or tf not in market_card.TIMEFRAMES:
+                    self._json(400, {"ok": False, "error": "bad symbol or timeframe"})
+                    return
+                self._json(200, self.hub.card(symbol, tf))
+            elif url.path == "/api/paper":
+                self._json(200, paper.snapshot())           # the record the scheduler keeps; read from its file
             else:
                 self._json(404, {"ok": False})
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
@@ -742,6 +848,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(403, {"ok": False, "error": "forbidden"})
             elif path == "/login":
                 self._login(length)
+            elif path == "/forgot":
+                self._forgot()
+            elif path == "/reset":
+                self._reset(length)
             elif path == "/logout":
                 self.sessions.logout(self._token())
                 self._send(303, b"", "text/plain", extra={"Location": "/", "Set-Cookie": f"{dashboard_auth.COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"})
@@ -787,12 +897,14 @@ def _chart_args(q: dict) -> tuple[str | None, str | None]:
     return (symbol, tf) if SYMBOL_RE.match(symbol) and tf in TIMEFRAMES else (None, None)
 
 
-def _tell_owner(text: str) -> None:
+def _tell_owner(text: str) -> bool:
+    """Send to the owner's chat only. True when Telegram took the message."""
     try:
         from . import telegram_notify
-        telegram_notify.send_message(text, admin_only=True)
+        return bool(telegram_notify.send_message(text, admin_only=True))
     except Exception:  # noqa: BLE001
         log.exception("could not send a dashboard note to Telegram")
+        return False
 
 
 def remote_ready() -> bool:
@@ -807,7 +919,7 @@ def serve(bind: str = config.DASHBOARD_BIND, port: int = config.DASHBOARD_PORT) 
     server = ThreadingHTTPServer((bind, port), handler)
     threading.Thread(target=hub.run, name="dashboard-sampler", daemon=True).start()
     if remote_ready():
-        guarded = type("RemoteHandler", (_Handler,), {"hub": hub, "remote": True, "sessions": dashboard_auth.Sessions()})
+        guarded = type("RemoteHandler", (_Handler,), {"hub": hub, "remote": True, "sessions": dashboard_auth.Sessions(), "reset": dashboard_auth.Reset()})
         outside = ThreadingHTTPServer(("127.0.0.1", config.DASHBOARD_REMOTE_PORT), guarded)
         threading.Thread(target=outside.serve_forever, name="dashboard-remote", daemon=True).start()
         log.info("dashboard: password-protected port %d for the tunnel", config.DASHBOARD_REMOTE_PORT)

@@ -63,6 +63,21 @@ tbody tr.click:focus-visible{outline:2px solid #efc778;outline-offset:-2px}
 .btn.confirm:disabled{background:#24262a;border-color:#34373c;color:#74787e;cursor:not-allowed}
 .entry-tools{grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:11px;color:#9a9da1}
 @media(max-width:1180px){.entry-box{grid-template-columns:1fr}}
+.card-panel{margin-top:8px;min-height:0}
+.card-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.15fr);gap:10px}
+.card-grid .entry-kv{align-items:baseline}
+.card-grid .entry-kv b{text-align:right}
+.card-grid .entry-kv+.entry-note{margin:0 0 8px}
+.card-grid .cond{font-size:11px;margin-top:6px}
+.card-grid .cond li{padding:2px 0}
+.card-dim{color:#8f969f;font-weight:400}
+.card-stale{margin:0 0 10px}
+.card-foot{margin-top:10px;font-size:10px;line-height:1.6;color:#92989e}
+@media(max-width:1180px){.card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.card-grid{grid-template-columns:1fr}}
+.paper-lines{margin:10px 0 0;font-size:11px;line-height:1.7;color:#a7aeb4}
+.paper-lines .warn{color:#f0bd73}
+#paper-runs td small,#paper-trades td small{color:#8f969f}
 .empty{color:#8f969f;padding:14px 0;text-align:center;font-size:11px}
 .cond{list-style:none;margin:4px 0 0;padding:0;font-size:10px;color:#a7aeb4}
 .cond li{display:flex;gap:6px;padding:1px 0}
@@ -291,6 +306,12 @@ td.tick-down{animation:flashDown .9s ease-out}
     </div>
   </div>
 
+  <div class="panel card-panel" id="card-panel">
+    <div class="panelhead"><h3>🧭 การ์ดวิเคราะห์ <span class="state warn">อ่านกราฟ ไม่ใช่สัญญาณ</span></h3>
+      <div class="panel-tools"><span class="small" id="card-when"></span><div class="tf" id="card-tfs" role="group" aria-label="กรอบเวลาของการ์ดวิเคราะห์"></div></div></div>
+    <div id="card-body"><div class="empty">กำลังอ่านแท่งราคา…</div></div>
+  </div>
+
   <div class="grid-bottom">
     <div class="colstack">
       <div class="panel"><div class="panelhead"><h3>♧ ออเดอร์ที่เปิดอยู่ (Open Positions)</h3><span class="small" id="pos-count"></span></div><div class="tablewrap" id="positions"></div></div>
@@ -320,6 +341,12 @@ td.tick-down{animation:flashDown .9s ease-out}
   <div class="page-intro"><div><div class="eyebrow">ALGORITHMIC OPERATIONS / 02</div><h2>กลยุทธ์และบอท</h2><p>กลยุทธ์ที่บอทรันจริง สัญญาณที่ออก และสิ่งที่ EA ทำกับแต่ละรายการ · เปลี่ยนค่าได้ในไฟล์ .env แล้วรีสตาร์ตบอท</p></div><span class="badge muted-badge" id="bots-badge">-</span></div>
   <div class="cards page-cards" id="bot-cards"></div>
   <div class="strategy-grid" id="strategy-tiles"></div>
+  <div class="panel bigpanel" id="paper-panel"><div class="panelhead"><h3>🧾 เทรดกระดาษ · ไฟล์กฎเดินกับราคาจริง <span class="state warn">ไม่ส่งคำสั่ง</span></h3><span class="small" id="paper-note"></span></div>
+    <div class="tablewrap" id="paper-runs"><div class="empty">กำลังอ่านบันทึก…</div></div>
+    <div class="paper-lines" id="paper-lines"></div>
+    <div class="panelhead" style="margin:16px 0 6px"><h3>ไม้ล่าสุดบนกระดาษ</h3><span class="small">% ของราคา หลังหักต้นทุนที่สมมุติ · R คือผลเทียบกับระยะ S/L</span></div>
+    <div class="tablewrap" id="paper-trades"></div>
+    <p class="footnote" id="paper-foot"></p></div>
   <div class="panel bigpanel"><div class="panelhead"><h3>✦ เส้นทางคำสั่ง · สถานะตอนนี้</h3><span class="small">จากราคาตลาดถึง MT5</span></div><div class="flow" id="flow"></div>
     <p class="footnote">บอทไม่ส่งคำสั่งเอง: เมื่อมีสัญญาณ บอทส่งข้อความพร้อมปุ่มยืนยันใน Telegram ถ้าคุณกดยืนยัน บอทเขียนคำขอให้ EA (SignalBotBridge) ตรวจและส่งคำสั่งใน MT5 ถ้า EA อยู่ในโหมด DryRun จะตรวจอย่างเดียวไม่ส่ง</p></div>
   <div class="panel bigpanel" id="why-panel"><div class="panelhead"><h3>❓ ทำไมตอนนี้มีหรือไม่มีสัญญาณ</h3><span class="small" id="why-note"></span></div>
@@ -377,7 +404,7 @@ td.tick-down{animation:flashDown .9s ease-out}
   </div>
   <div class="panel bigpanel"><div class="panelhead"><h3>⛨ ด่านตรวจความเสี่ยงอัตโนมัติ</h3><span class="small" id="gate-note"></span></div>
     <div class="grid2" style="margin-top:0" id="gate"></div>
-    <p class="footnote" style="margin-top:10px">เมื่อถึงเพดาน ระบบจะกดปุ่มหยุดให้เองและแจ้งทาง Telegram · เพดานรายวันทำงานวันละครั้ง ถ้าคุณกดเปิดเองแล้วจะไม่หยุดซ้ำจนถึงวันถัดไป · เพดานถอยจากจุดสูงสุดจะเริ่มวัดใหม่จากมูลค่าพอร์ต ณ ตอนที่คุณกดเปิด · ก่อนส่งทุกรายการยังตรวจ สเปรด มาร์จิ้น สถานะ EA และ Algo Trading</p></div>
+    <p class="footnote" style="margin-top:10px">เมื่อถึงเพดาน ระบบจะกดปุ่มหยุดให้เองและแจ้งทาง Telegram · เพดานรายวันทำงานวันละครั้ง ถ้าคุณกดเปิดเองแล้วจะไม่หยุดซ้ำจนถึงวันถัดไป · เพดานถอยจากจุดสูงสุดจะเริ่มวัดใหม่จากมูลค่าพอร์ต ณ ตอนที่คุณกดเปิด · ก่อนส่งทุกรายการยังตรวจ สเปรด มาร์จิ้น สถานะ EA และ Algo Trading<br>สามแถบล่างคือด่านของคำสั่งใหม่: ถ้าไม้ใหม่รวมกับไม้ที่เปิดอยู่โดน S/L แล้วขาดทุนของวันจะเกินเพดาน ถ้าจำนวนไม้ถึงเพดาน หรืออยู่ในช่วงพักหลังแพ้ติดกัน บอทจะไม่ส่งคำสั่งนั้นและบอกเหตุผลใน Telegram · สามข้อนี้นับไม้ที่คุณเปิดเองด้วย ผ่านเองเมื่อเงื่อนไขหมดไปโดยไม่ต้องกดเปิด และไม่ปิดหรือห้ามไม้ที่คุณเปิดเองใน MT5</p></div>
   <div class="panel bigpanel" id="ready-panel"><div class="panelhead"><h3>◎ เกณฑ์ผ่านจากเดโมไปเงินจริง</h3><span class="state" id="ready-state"></span></div>
     <p id="ready-text" style="margin:0 0 4px;color:#e9e6df;font-size:13px"></p>
     <div class="thin-track" style="margin:8px 0 12px"><i id="ready-bar" style="width:0"></i></div>
@@ -1309,6 +1336,9 @@ function renderRisk(){
     safe(`ช่วงเวลา/ข่าว (${esc(set.filter_symbols[0] || 'ทองคำ')})`, `${set.session_utc[0]}–${set.session_utc[1]} UTC · เว้นข่าว ±${set.news_blackout_min} นาที`, true),
     safe('การส่งคำสั่ง', 'ต้องกดยืนยันทุกไม้', true),
     safe('สเปรดก่อนส่ง', set.spread_limit_pct ? `ไม่เกิน ${num(set.spread_limit_pct, 0)}% ของระยะ S/L` : 'ไม่ได้ตรวจ', !!set.spread_limit_pct),
+    safe('งบขาดทุนของวันก่อนส่ง', set.budget_check ? `รวมไม้ที่เปิดอยู่ ถ้าโดน S/L ต้องไม่เกิน ${num(set.daily_limit_pct, 1)}%` : 'ไม่ได้ตรวจ', !!set.budget_check),
+    safe('จำนวนไม้เปิดพร้อมกัน', set.max_open ? `ไม่เกิน ${set.max_open} ไม้ (นับไม้ที่เปิดเองด้วย)` : 'ไม่จำกัด', !!set.max_open),
+    safe('พักหลังแพ้ติดกัน', set.loss_streak ? `${set.loss_streak} ไม้ · พัก ${set.cooldown_min} นาที` : 'ไม่ได้ตั้ง', !!set.loss_streak),
     safe('EA เคารพปุ่มหยุด', 'ปฏิเสธทุกรายการขณะหยุด', true),
     safe('โหมด EA ล่าสุด', esc(mode), sys.ea.last_mode === 'DRYRUN'),
   ].join(''));
@@ -1336,7 +1366,8 @@ function renderGate(){
   if (g.daily_loss_pct == null){ setHTML(host, '<div class="empty">รอ MT5 เพื่อเริ่มวัด</div>'); $('#gate-note').textContent = 'MT5 ปิดอยู่'; host.dataset.built = ''; return; }
   if (!host.dataset.built){
     const block = (id, title) => `<div><div class="meter-legend" style="margin-top:0"><span>${title}</span><b id="${id}-v"></b></div><div class="thin-track"><i id="${id}-t" style="width:0"></i></div><div class="small" id="${id}-s" style="margin-top:6px"></div></div>`;
-    host.innerHTML = block('g-day', 'ขาดทุนวันนี้ (ปิดแล้ว + ลอยตัว)') + block('g-dd', 'ถอยจากจุดสูงสุดของพอร์ต');
+    host.innerHTML = block('g-day', 'ขาดทุนวันนี้ (ปิดแล้ว + ลอยตัว)') + block('g-dd', 'ถอยจากจุดสูงสุดของพอร์ต')
+      + block('g-plan', 'ขาดทุนวันนี้ ถ้าไม้ที่เปิดอยู่โดน S/L ทั้งหมด') + block('g-open', 'ไม้ที่เปิดอยู่') + block('g-run', 'แพ้ติดกัน');
     host.dataset.built = '1'; host.dataset.h = '';
   }
   const fill = (id, used, limit, sub, tripped) => {
@@ -1347,6 +1378,24 @@ function renderGate(){
   };
   fill('g-day', g.daily_loss_pct, g.daily_limit_pct, `ยอดเงินต้นวัน ${money(g.day_start)}`, g.daily_tripped);
   fill('g-dd', g.drawdown_pct, g.drawdown_limit_pct, `จุดสูงสุด ${money(g.hwm)}`, g.dd_tripped);
+  // what the next request will be held against: the day's budget, the number of positions, a run of losses
+  const count = (id, n, limit, sub, hot) => {
+    const k = limit > 0 ? Math.min(100, n / limit * 100) : 0;
+    $(`#${id}-v`).textContent = limit > 0 ? `${n} จาก ${limit} ไม้` : `${n} ไม้ · ไม่ได้ตั้งเพดาน`;
+    const t = $(`#${id}-t`); t.style.width = k + '%'; t.style.background = hot ? 'linear-gradient(90deg,#8b303b,#ff5264)' : '';
+    $(`#${id}-s`).textContent = sub;
+  };
+  if (g.planned_loss_pct == null){
+    $('#g-plan-v').textContent = '-'; $('#g-plan-s').textContent = 'รอข้อมูลไม้ที่เปิดอยู่'; $('#g-open-v').textContent = '-'; $('#g-open-s').textContent = '';
+  } else {
+    const bare = g.open_no_sl ? ` · ⚠ ${g.open_no_sl} ไม้ไม่มี S/L ยังไม่ได้นับ` : '';
+    fill('g-plan', g.planned_loss_pct, g.daily_limit_pct, !g.budget_check ? 'ไม่ได้ตรวจก่อนส่งคำสั่ง' + bare
+      : g.budget_left > 0 ? `งบที่เหลือให้ไม้ใหม่ ${money(g.budget_left)}` + bare : '⛔ ไม่เหลืองบให้ไม้ใหม่วันนี้' + bare, false);
+    const full = g.open_limit > 0 && g.open_n >= g.open_limit;
+    count('g-open', g.open_n, g.open_limit, !g.open_limit ? '' : full ? '⛔ ถึงเพดานแล้ว คำสั่งใหม่จะถูกปฏิเสธ' : `เปิดได้อีก ${g.open_limit - g.open_n} ไม้`, full);
+  }
+  count('g-run', g.loss_streak || 0, g.cooldown_min > 0 ? g.streak_limit : 0, g.cooldown_until ? `⏸ พักรับคำสั่งใหม่ถึง ${when(g.cooldown_until)}`
+    : g.streak_limit > 0 && g.cooldown_min > 0 ? `ครบ ${g.streak_limit} ไม้จะพัก ${g.cooldown_min} นาที` : '', !!g.cooldown_until);
   $('#gate-note').textContent = live().connected ? 'ตรวจทุก 3 วินาที' : 'ค่าล่าสุดก่อน MT5 ปิด';
 }
 function renderHalt(){
@@ -1489,6 +1538,126 @@ renderSessions(); setInterval(renderSessions, 30000);
   })(0);
 })();
 
+/* Analysis card ------------------------------------------------------------------------------
+   What the finished bars of one timeframe read (premarket_scanner/market_card.py): trend, volatility,
+   how many indicators agree, a way up and a way down. It is a reading aid; nothing here sends an order. */
+const CARD_TFS = ['M5', 'M15', 'H1', 'H4'], CARD_EVERY_MS = 20000;
+S.cardTf = 'M15'; S.cardKey = ''; S.cardAt = 0; S.cardBusy = false;
+try { const t = localStorage.getItem('gt-card-tf'); if (CARD_TFS.includes(t)) S.cardTf = t; } catch (e) {}
+$('#card-tfs').innerHTML = CARD_TFS.map(t => `<button data-tf="${t}" class="${t === S.cardTf ? 'active' : ''}">${t}</button>`).join('');
+$('#card-tfs').onclick = e => {
+  const t = e.target.dataset.tf;
+  if (!t || t === S.cardTf) return;
+  S.cardTf = t;
+  try { localStorage.setItem('gt-card-tf', t); } catch (err) {}
+  document.querySelectorAll('#card-tfs button').forEach(b => b.classList.toggle('active', b.dataset.tf === t));
+  cardTick();
+};
+function cardAgo(min){ return min < 90 ? `${Math.round(min)} นาที` : min < 2880 ? `${Math.round(min / 60)} ชม.` : `${Math.round(min / 1440)} วัน`; }
+function renderCard(c){
+  const body = $('#card-body');
+  if (!c || !c.ok){
+    setHTML($('#card-when'), '');
+    setHTML(body, `<div class="empty">ยังอ่านการ์ดไม่ได้: ${esc((c && (c.reason || c.error)) || 'ไม่ทราบสาเหตุ')}</div>`);
+    return;
+  }
+  const f = v => v == null ? '-' : num(v, c.digits), tf = esc(c.timeframe);
+  const dim = t => `<span class="card-dim">${esc(t)}</span>`;
+  setHTML($('#card-when'), `${esc(c.name || c.symbol)} · อ่านจากแท่ง ${tf} ที่ปิดแล้ว · แท่งล่าสุดปิด ${when(c.last_bar_close)}`);
+  const stale = c.market_open ? '' : `<div class="alert card-stale">⏸ ตลาดปิดหรือราคาไม่อัปเดตมา ${cardAgo(c.age_min)} · ราคาล่าสุด ${f(c.price)} (${when(c.price_time)} น. ไทย) ระดับด้านล่างคือจุดที่ไว้ดูเมื่อตลาดเปิด</div>`;
+  const sum = c.bias === 'bull' ? 'ส่วนใหญ่ชี้ขึ้น' : c.bias === 'bear' ? 'ส่วนใหญ่ชี้ลง' : 'ยังไม่ชัด';
+  const votes = (c.votes || []).map(v => `<li><span class="m ${v.vote > 0 ? 'ok' : v.vote < 0 ? 'no' : ''}">${v.vote > 0 ? '▲' : v.vote < 0 ? '▼' : '•'}</span><span>${esc(v.name)} ${dim(v.text)}</span></li>`).join('');
+  const overview = entryKv(c.market_open ? 'ราคา' : 'ราคาล่าสุด', f(c.price))
+    + entryKv('แนวโน้ม', `${esc(c.trend_th)} ${dim('ADX ' + num(c.adx, 0))}`)
+    + entryKv('ความผันผวน', `${esc(c.volatility_th)} ${dim('ATR ' + f(c.atr) + ' = ' + num(c.atr_pct, 2) + '%')}`)
+    + entryKv('ตัวชี้วัด', `ขึ้น ${c.bull} · ลง ${c.bear} จาก ${c.votes_total} ${dim(sum)}`)
+    + `<ul class="cond">${votes}</ul>`
+    + `<div class="entry-note">นับว่าชัดเมื่อชี้ทางเดียวกันอย่างน้อย ${c.votes_needed} จาก ${c.votes_total}</div>`;
+  const way = (s, up) => {
+    const t = s.trigger, g = s.target, x = s.cancel;
+    return entryKv(`ถ้าแท่ง ${tf} ปิด${up ? 'เหนือ' : 'ใต้'}`, f(t.value))
+      + `<div class="entry-note">${esc(t.name)} · ห่าง ${f(t.away)} = ${num(t.away_atr, 1)} ATR</div>`
+      + entryKv('ระดับถัดไป', f(g.value)) + `<div class="entry-note">${esc(g.name)}</div>`
+      + entryKv(`ยกเลิกเมื่อกลับ${up ? 'ลงใต้' : 'ขึ้นเหนือ'}`, f(x.value))
+      + `<div class="entry-note">${esc(x.name)}${s.ratio == null ? '' : ` · ระยะไปต่อ ${num(s.ratio, 1)} เท่าของระยะยกเลิก`}</div>`;
+  };
+  const ctx = c.context || {}, rule = ctx.rule, news = ctx.news;
+  const bot = (rule ? `<div class="entry-note" style="margin-top:0;color:#e9e6df">${esc(rule.label || '-')}</div>${rule.reason ? `<div class="entry-note">${esc(rule.reason)}</div>` : ''}` : '<div class="entry-note" style="margin-top:0">ยังไม่มีบันทึกการตัดสินใจของกฎ Trend-join สำหรับสัญลักษณ์นี้</div>')
+    + (ctx.held ? `<div class="entry-note bad">ตัวกรองเวลา/ข่าว: ${esc(ctx.held)}</div>` : '')
+    + (news ? `<div class="entry-note">ข่าวแรงสหรัฐถัดไป: ${esc(news.title)} · ${when(news.time)} น. ไทย (อีก ${cardAgo(news.in_min)})</div>` : '')
+    + '<div class="entry-note">สัญญาณเทรดของบอทมาจากกฎนี้เท่านั้น ไม่ได้มาจากการ์ด</div>';
+  setHTML(body, stale + `<div class="card-grid">
+    <div class="entry-col"><div class="entry-h">◎ ภาพรวม</div>${overview}</div>
+    <div class="entry-col"><div class="entry-h"><span class="up">⬆</span> ทางขึ้น</div>${way(c.up, true)}</div>
+    <div class="entry-col"><div class="entry-h"><span class="down">⬇</span> ทางลง</div>${way(c.down, false)}</div>
+    <div class="entry-col"><div class="entry-h">🤖 กฎของบอทที่ทดสอบแล้ว</div>${bot}</div>
+  </div><div class="card-foot">${esc(c.note || '')} · ทางขึ้นและทางลงเป็นเงื่อนไขไว้ดู ไม่ได้บอกว่าทางไหนจะเกิด และบอทไม่ส่งคำสั่งจากการ์ดนี้</div>`);
+}
+async function cardTick(){
+  if (!S.symbol || S.view !== 'overview' || S.cardBusy) return;
+  const key = S.symbol + '|' + S.cardTf;
+  if (key === S.cardKey && Date.now() - S.cardAt < (document.hidden ? 60000 : CARD_EVERY_MS)) return;
+  if (key !== S.cardKey) setHTML($('#card-body'), '<div class="empty">กำลังอ่านแท่งราคา…</div>');
+  S.cardBusy = true; S.cardKey = key; S.cardAt = Date.now();
+  try {
+    const c = await api(`/api/card?symbol=${encodeURIComponent(S.symbol)}&tf=${S.cardTf}`);
+    if (S.symbol + '|' + S.cardTf === key) renderCard(c);
+  } catch (e) { setHTML($('#card-body'), '<div class="empty">อ่านการ์ดไม่สำเร็จ จะลองใหม่เอง</div>'); }
+  S.cardBusy = false;
+}
+
+/* Paper mode -----------------------------------------------------------------------------------
+   Rule files followed forward on closed bars by the scheduler (premarket_scanner/paper.py). The page
+   only shows the record; nothing here or there sends an order. */
+const PAPER_REASON = {stop:'ชน SL', target:'ถึง TP', rule:'กฎปิดไม้', opposite:'สัญญาณฝั่งตรงข้าม', time:'ครบจำนวนแท่ง', daily_close:'ปิดประจำวัน', weekend:'ปิดก่อนสุดสัปดาห์'};
+function renderPaper(){
+  const d = S.paper;
+  if (!d) return;
+  const side = s => s === 'long' ? 'ซื้อ' : 'ขาย';
+  const pcts = (v, dg=2) => v == null ? '-' : `<span class="${cls(v)}">${signed(v, dg)}%</span>`;
+  if (!d.enabled){
+    setHTML($('#paper-note'), 'ปิดอยู่');
+    setHTML($('#paper-runs'), '<div class="empty">โหมดกระดาษปิดอยู่ (PAPER_ENABLED=false)</div>');
+    setHTML($('#paper-lines'), ''); setHTML($('#paper-trades'), ''); setHTML($('#paper-foot'), esc(d.note || ''));
+    return;
+  }
+  setHTML($('#paper-note'), d.checked ? `ตรวจล่าสุด ${when(d.checked)} · ทุก 5 นาที` : 'ยังไม่เคยตรวจ');
+  const rows = d.runs.map(r => {
+    const m = r.stats || {}, f = v => v == null ? '-' : num(v, r.digits), o = r.open;
+    const band = m.avg_pct_se == null ? '' : ` <small>±${num(2 * m.avg_pct_se, 3)}</small>`;
+    const open = o ? `${side(o.side)} ${f(o.entry)} <small>${when(o.entry_time)} · ${signed(o.now_pct)}%${o.closing ? ' · จะปิดแท่งถัดไป' : ''}</small>`
+      : r.pending ? `<small>สัญญาณ${side(r.pending > 0 ? 'long' : 'short')} รอเปิดแท่งถัดไป</small>` : '<small>ไม่มี</small>';
+    return `<tr><td>${esc(r.name)}<br><small>${esc(r.file || '')}</small></td><td>${esc(r.symbol)} ${esc(r.timeframe)}</td><td>${when(r.start_utc)}</td>
+      <td class="n">${m.trades || 0}${r.too_few && m.trades ? ' <small>น้อย</small>' : ''}</td><td class="n">${m.trades ? pct(m.win_rate_pct, 0) : '-'}</td>
+      <td class="n">${m.trades ? pcts(m.total_pct) : '-'}</td><td class="n">${m.trades ? `<span class="${cls(m.total_r)}">${rTxt(m.total_r)}</span>` : '-'}</td>
+      <td class="n">${m.trades ? pcts(m.avg_pct, 3) + band : '-'}</td><td>${open}</td><td>${r.last_bar ? when(r.last_bar) : '-'}${r.problem ? ' <span class="state warn">⚠</span>' : ''}</td></tr>`;
+  }).join('');
+  setHTML($('#paper-runs'), d.runs.length ? `<table><thead><tr><th>กฎ</th><th>ตลาด</th><th>เริ่มนับ</th><th class="n">ไม้ที่ปิด</th><th class="n">ชนะ</th><th class="n">รวม</th><th class="n">รวม R</th>
+    <th class="n">เฉลี่ยต่อไม้</th><th>เปิดอยู่</th><th>อ่านถึงแท่งที่ปิด</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">ยังไม่มีกฎที่เริ่มเดิน</div>');
+  const lines = [];
+  for (const t of d.waiting || []) lines.push(`${esc(t)} · รอ MT5 เปิดเพื่อเริ่มนับ`);
+  for (const r of d.runs) if (r.problem) lines.push(`<span class="warn">⚠ ${esc(r.name)}: ${esc(r.problem)}</span>`);
+  for (const r of d.runs) if (r.revised) lines.push(`<span class="warn">${esc(r.name)}: บันทึกถูกคำนวณใหม่ ${r.revised} ครั้ง เพราะแท่งราคาย้อนหลังของโบรกเกอร์เปลี่ยน</span>`);
+  for (const e of d.errors || []) lines.push(`<span class="warn">⚠ ${esc(e)}</span>`);
+  if (d.runs.length && d.connected === false) lines.push('MT5 ปิดอยู่ เมื่อเปิดแล้วบอทจะเดินแท่งที่ค้างไว้ให้ครบเอง');
+  if (d.runs.some(r => r.too_few)) lines.push(`กฎที่มีไม้ปิดไม่ถึง ${d.min_trades} ไม้ ยังบอกอะไรไม่ได้`);
+  for (const r of d.ended || []) lines.push(`จบแล้ว: ${esc(r.name)} ${esc(r.symbol)} ${esc(r.timeframe)} · ${when(r.start_utc)} ถึง ${when(r.ended)} · ${(r.stats && r.stats.trades) || 0} ไม้ · ${esc(r.ended_why || '')}`);
+  setHTML($('#paper-lines'), lines.map(x => `<div>${x}</div>`).join(''));
+  const trades = d.runs.flatMap(r => (r.recent || []).map(t => ({...t, run:r}))).sort((a, b) => ts(b.exit_time) - ts(a.exit_time)).slice(0, 12);
+  setHTML($('#paper-trades'), trades.length ? `<table><thead><tr><th>ปิดเมื่อ</th><th>กฎ</th><th>ฝั่ง</th><th class="n">เข้า</th><th class="n">ออก</th><th>เหตุผล</th><th class="n">ผล</th><th class="n">R</th><th class="n">แท่ง</th></tr></thead><tbody>${
+    trades.map(t => `<tr><td>${when(t.exit_time)}</td><td>${esc(t.run.name)} <small>${esc(t.run.timeframe)}</small></td><td>${side(t.side)}</td><td class="n">${num(t.entry, t.run.digits)}</td>
+      <td class="n">${num(t.exit, t.run.digits)}</td><td>${esc(PAPER_REASON[t.reason] || t.reason)}</td><td class="n">${pcts(t.pct)}</td><td class="n"><span class="${cls(t.r)}">${rTxt(t.r)}</span></td><td class="n">${t.bars}</td></tr>`).join('')
+  }</tbody></table>` : '<div class="empty">ยังไม่มีไม้ที่ปิดบนกระดาษ</div>');
+  const cost = [...new Set(d.runs.map(r => r.cost))].map(c => num(c, 2)).join(' / ');
+  setHTML($('#paper-foot'), `${esc(d.note || '')} · กติกาเดียวกับห้องทดลองกฎ: อ่านกฎเมื่อแท่งปิด เข้าที่ราคาเปิดแท่งถัดไป${cost ? ` หักต้นทุน ${cost} ต่อรอบ` : ''} แท่งที่แตะทั้ง SL และ TP นับเป็น SL · ไม้จะปรากฏหลังแท่งที่เกิดปิดแล้ว · เปลี่ยนรายการได้ที่ PAPER_RULES ในไฟล์ .env`);
+}
+async function paperTick(){
+  if (S.view !== 'bots' || S.paperBusy || Date.now() - (S.paperAt || 0) < 30000) return;
+  S.paperBusy = true; S.paperAt = Date.now();
+  try { const d = await api('/api/paper'); if (d && d.ok){ S.paper = d; renderPaper(); } } catch (e) {}
+  S.paperBusy = false;
+}
+
 /* Polling ------------------------------------------------------------------------------------ */
 function syncSymbols(s){
   const list = s.symbols || [];
@@ -1516,6 +1685,8 @@ async function poll(){
     if (S.view === 'risk') renderRisk();
     if (S.view === 'bots' && S.sys) renderFlow();
     syncSymbols(s);
+    cardTick();
+    paperTick();
     if (s.connected && S.symbol && !S.chartReady) await loadChart();
     if (!s.connected && !S.chartReady) chartMessage('MT5 ปิดอยู่ เปิดโปรแกรม MT5 แล้วกราฟจะกลับมาเอง');
     if (S.chartReady && s.chart && s.chart.length && S.lastBar){

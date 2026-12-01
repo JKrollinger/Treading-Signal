@@ -68,6 +68,8 @@ MENU = {
     "🔔 รายงานล่าสุด": "report",
     "📋 รายการ EA": "orders",
     "🧪 ทดสอบ EA": "test",
+    "🧭 วิเคราะห์ทอง": "card",
+    "🧾 เทรดกระดาษ": "paper",
     "❓ ช่วยเหลือ": "help",
 }
 
@@ -75,7 +77,7 @@ MENU = {
 def menu_keyboard() -> dict:
     labels = list(MENU)
     return {
-        "keyboard": [[{"text": labels[0]}, {"text": labels[1]}], [{"text": labels[2]}, {"text": labels[3]}], [{"text": labels[4]}]],
+        "keyboard": [[{"text": a}, {"text": b}] for a, b in zip(labels[0::2], labels[1::2])] + ([[{"text": labels[-1]}]] if len(labels) % 2 else []),
         "resize_keyboard": True,
         "is_persistent": True,
         "input_field_placeholder": "เลือกจากเมนูด้านล่าง หรือพิมพ์คำสั่ง",
@@ -102,7 +104,8 @@ def confirm_trade(symbol: str) -> str:
         return f"คำนวณขนาดไม้ของ {symbol} ไม่ได้ (MT5 ไม่พร้อม หรือโบรกเกอร์ไม่มีสัญลักษณ์นี้)"
     risk = float(rec["risk"])
     from . import risk_gate
-    if refusal := risk_gate.pretrade(symbol, sizing["lots"], float(rec["entry"]) - float(rec["stop"])):
+    if refusal := risk_gate.pretrade(symbol, sizing["lots"], float(rec["entry"]) - float(rec["stop"]),
+                                     risk_money=sizing.get("risk_money")):
         return refusal
     tp = float(rec["entry"]) + config.EA_TP_R * risk if config.EA_TP_R > 0 else 0.0
     row = ea_bridge.write_order_request(symbol, "BUY", sizing["lots"], float(rec["stop"]), tp,
@@ -177,6 +180,32 @@ def status_text() -> str:
     return "\n".join(tg.section_d(True))
 
 
+def paper_text() -> str:
+    """The paper runs of the rule files, from the saved record. Nothing is sent to MT5 from there or from here."""
+    from . import paper
+
+    try:
+        return paper.status_text()
+    except Exception as exc:  # noqa: BLE001 - a look at the record must not take the command loop down
+        log.exception("paper status failed")
+        return f"อ่านบันทึกเทรดกระดาษไม่สำเร็จ: {exc}"
+
+
+def card_text(timeframe: str | None = None) -> str:
+    """The analysis card of the first watched symbol (gold), read from MT5. It reads; it sends no order."""
+    from . import market_card
+
+    tf = (timeframe or "M15").upper()
+    if tf not in market_card.TIMEFRAMES:
+        return f"ไม่รู้จักกรอบเวลา {tf} ใช้ได้: {', '.join(market_card.TIMEFRAMES)} เช่น /card H1"
+    symbol = next((s for s in config.SPECIAL_WATCHLIST if ":" not in s and "=" not in s), TEST_SYMBOL)
+    try:
+        return market_card.format_th(market_card.load(symbol, tf))
+    except Exception as exc:  # noqa: BLE001 - a reading aid must not take the command loop down
+        log.exception("analysis card failed")
+        return f"ทำการ์ดวิเคราะห์ของ {symbol} ไม่สำเร็จ: {exc}"
+
+
 def orders_text() -> str:
     pend = ea_bridge.pending_requests()
     res = ea_bridge.list_results()[-5:]
@@ -198,6 +227,8 @@ HELP_TH = "\n".join([
     "📊 พอร์ต MT5 (/status)  ยอดเงิน ไม้ที่เปิด กำไรขาดทุน",
     "🔔 รายงานล่าสุด (/report)  รายงานสแกน A/B/C และพอร์ต ณ ตอนนี้",
     "📋 รายการ EA (/orders)  รายการที่ส่งให้ EA และผลล่าสุด",
+    "🧭 วิเคราะห์ทอง (/card หรือ /card H1)  การ์ดอ่านกราฟ: แนวโน้ม ตัวชี้วัด และระดับราคาสองทาง ไม่ใช่สัญญาณเทรด",
+    "🧾 เทรดกระดาษ (/paper)  ผลของไฟล์กฎที่บอทเดินกับราคาจริงโดยไม่ส่งคำสั่ง",
     f"🧪 ทดสอบ EA (/test)  ทดสอบระบบส่งคำสั่งเท่านั้น: ส่ง BUY {TEST_SYMBOL} 0.01 ล็อตเสมอ ไม่เกี่ยวกับสัญญาณใด "
     "(ถ้า EA ปิดโหมด DryRun จะเปิดไม้จริง)",
     "/menu  เรียกเมนูกลับมา",
@@ -248,7 +279,7 @@ def handle_update(upd: dict, send: bool = True) -> list[str]:
         text = str(m.get("text") or "").strip()
         action = MENU.get(text)
         if action is None and text.startswith("/"):
-            action = {"/status": "status", "/orders": "orders", "/test": "test", "/help": "help",
+            action = {"/status": "status", "/orders": "orders", "/test": "test", "/help": "help", "/card": "card", "/paper": "paper",
                       "/start": "menu", "/menu": "menu", "/report": "report"}.get(text.split("@")[0].split()[0].lower())
         reply = None
         markup = None
@@ -262,6 +293,11 @@ def handle_update(upd: dict, send: bool = True) -> list[str]:
             from datetime import datetime as _dt
             from zoneinfo import ZoneInfo as _Z
             reply = tg.build_report_for(_dt.now(_Z(config.MARKET_TZ)).date(), include_portfolio=True)
+        elif action == "paper":
+            reply = paper_text()
+        elif action == "card":
+            words = text.split()
+            reply = card_text(words[1] if text.startswith("/") and len(words) > 1 else None)
         elif action == "help":
             reply = HELP_TH
         elif action == "menu":

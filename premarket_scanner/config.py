@@ -131,6 +131,10 @@ RISK_GATE_ENABLED: bool = _env_bool("RISK_GATE_ENABLED", True)
 RISK_DAILY_LOSS_PCT: float = _env_float("RISK_DAILY_LOSS_PCT", 2.0)       # loss of the day (closed + floating), 0 = off
 RISK_MAX_DRAWDOWN_PCT: float = _env_float("RISK_MAX_DRAWDOWN_PCT", 8.0)   # from the equity high-water mark, 0 = off
 RISK_MAX_SPREAD_PCT: float = _env_float("RISK_MAX_SPREAD_PCT", 10.0)      # spread as % of the stop distance, 0 = off
+RISK_BUDGET_CHECK: bool = _env_bool("RISK_BUDGET_CHECK", True)            # refuse a request whose stop, with the open positions' stops, would take the day past RISK_DAILY_LOSS_PCT
+RISK_MAX_OPEN: int = _env_int("RISK_MAX_OPEN", 3)                         # open positions (the owner's included) at which requests are refused, 0 = off; the EA's InpMaxPositions is the same number
+RISK_LOSS_STREAK: int = _env_int("RISK_LOSS_STREAK", 3)                   # losses in a row that pause new requests, 0 = off
+RISK_COOLDOWN_MIN: int = _env_int("RISK_COOLDOWN_MIN", 60)                # minutes the pause lasts after the last of them closed
 # Scalping assistant (premarket_scanner/scalp_coach.py): reads the owner's trades, reminds, never trades
 SCALP_COACH_ENABLED: bool = _env_bool("SCALP_COACH_ENABLED", True)
 SCALP_MAX_HOLD_MIN: int = _env_int("SCALP_MAX_HOLD_MIN", 10)         # a scalp held longer than this broke the plan
@@ -192,6 +196,19 @@ DAYTRADE_SYMBOLS: list[str] = [
     s.strip().upper() for s in _env_str("DAYTRADE_SYMBOLS", "USDJPY").split(",") if s.strip()
 ]
 DAYTRADE_TO_GROUP: bool = _env_bool("DAYTRADE_TO_GROUP", False)   # false = owner chat only
+
+# Paper mode for rule files (premarket_scanner/paper.py; nothing is sent to MT5) ----
+# Each entry is "rule file@timeframe" (M5 M15 M30 H1 H4), optionally "@symbol". The rule lab's engine
+# follows it forward on the bars that close from the day it is first seen. The three defaults are rules
+# as published, not settings picked by a sweep.
+PAPER_ENABLED: bool = _env_bool("PAPER_ENABLED", True)
+PAPER_RULES: list[str] = [
+    s.strip() for s in _env_str(
+        "PAPER_RULES", "rules/ema9_21_rsi.txt@M15, rules/vembit/macd_rsi.txt@H1, rules/pjwins_as_vembit_wrote.txt@M15").split(",")
+    if s.strip()
+]
+PAPER_COST: float = _env_float("PAPER_COST", 0.30)             # price difference per round trip, the rule lab's unit
+PAPER_NOTIFY: bool = _env_bool("PAPER_NOTIFY", False)          # true = a Telegram note (owner only) at every paper open and close
 
 # News --------------------------------------------------------------------------
 BENZINGA_API_KEY: str = _env_str("BENZINGA_API_KEY", "")

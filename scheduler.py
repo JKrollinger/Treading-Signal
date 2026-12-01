@@ -15,6 +15,9 @@ Every day, around the clock:
   (currency pairs, gold, bitcoin) is checked and a Telegram alert goes out the moment a
   new Trend-join Long entry appears (with entry, stop and target), and again when that
   signal hits the stop, the target, or weakens.
+* Paper rules: every 5 minutes, two minutes past, the rule files in PAPER_RULES are followed
+  forward on the bars that have closed (premarket_scanner/paper.py). Nothing is sent to MT5,
+  and nothing to Telegram unless PAPER_NOTIFY is on.
 
 Weekdays, Bangkok time:
 
@@ -87,6 +90,12 @@ def daytrade_slots() -> list[dtime]:
     return slots(dtime(0, 1), dtime(23, 59), 5)
 
 
+def paper_slots() -> list[dtime]:
+    """Every 5 minutes, two minutes past (xx:02, xx:07, ...): after the watch and the day-trade test,
+    and a bar that ended on the five-minute mark has long closed."""
+    return slots(dtime(0, 2), dtime(23, 59), 5)
+
+
 def next_occurrence(after: datetime, times: list[dtime], weekdays_only: bool = True) -> datetime:
     """Earliest datetime strictly after ``after`` whose wall-clock time is in ``times``."""
     day = after.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -156,6 +165,14 @@ def run_daytrade() -> None:
         log.info("Day-trade paper test: %d message(s)", len(messages))
 
 
+def run_paper() -> None:
+    from premarket_scanner import paper
+
+    notes = paper.tick(send=True)
+    if notes:
+        log.info("Paper rules: %d note(s)", len(notes))
+
+
 def run_group_status() -> None:
     from premarket_scanner import group_status
 
@@ -218,6 +235,8 @@ def build_jobs() -> list[Job]:
     if config.DAYTRADE_ENABLED and config.DAYTRADE_SYMBOLS:
         jobs.append(Job(f"Day-trade paper test ({','.join(config.DAYTRADE_SYMBOLS)})", daytrade_slots(),
                         run_daytrade, weekdays_only=True, send_report=False))
+    if config.PAPER_ENABLED and config.PAPER_RULES:
+        jobs.append(Job("Paper rules (no orders)", paper_slots(), run_paper, weekdays_only=False, send_report=False))
     if config.GROUP_STATUS_ENABLED and config.SPECIAL_WATCHLIST:
         jobs.append(Job("Group daily status", [_parse_hhmm(config.GROUP_STATUS_TIME_BKK)], run_group_status,
                         weekdays_only=True, send_report=False, tz=BKK))

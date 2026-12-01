@@ -210,9 +210,12 @@ persists the update offset so a restart never replays old presses.
 Telegram commands (owner only): `/status` (account section), `/report` (today's full
 report with the account section), `/orders` (pending requests, latest EA results, EA
 heartbeat), `/test [SYMBOL]` (a minimum-lot dry-run request to check the pipeline),
-`/help`, `/menu`. The owner's private chat also gets a persistent menu keyboard under the
-message box (📊 พอร์ต MT5, 🔔 รายงานล่าสุด, 📋 รายการ EA, 🧪 ทดสอบ EA, ❓ ช่วยเหลือ) that
-sends the same commands with one tap; `/menu` brings it back.
+`/card [M5|M15|H1|H4]` (the analysis card of the first watched symbol, M15 when no timeframe
+is given; see "Analysis card" below), `/paper` (the paper runs of the rule files; see "Paper
+mode for rule files"), `/help`, `/menu`. The owner's private chat also gets a persistent menu
+keyboard under the message box (📊 พอร์ต MT5, 🔔 รายงานล่าสุด, 📋 รายการ EA, 🧪 ทดสอบ EA,
+🧭 วิเคราะห์ทอง, 🧾 เทรดกระดาษ, ❓ ช่วยเหลือ) that sends the same commands with one tap; `/menu`
+brings it back (send it once after an update that adds a button).
 
 `mt5_ea/SignalBotBridge.mq5` is the Expert Advisor skeleton that completes the loop:
 every `InpPollSeconds` it reads `orders.csv`, skips ids listed in `processed.txt`, checks
@@ -238,8 +241,9 @@ PC (it shows account figures) and is not behind the tunnel.
 - **Dashboard:** live price with a bull or bear banner that follows the 200-day trend, a
   scrolling ticker, world market sessions, KPI cards (total, today, week, month, win rate,
   profit factor, max drawdown), a candle chart from the broker's own bars with every entry and
-  exit marked, the bot's signals, yesterday's high/low and the 200-day average, the balance
-  curve, monthly results, open positions, recent trades and the execution status.
+  exit marked, the bot's signals, yesterday's high/low and the 200-day average, the analysis
+  card (below), the balance curve, monthly results, open positions, recent trades and the
+  execution status.
 - **Accounts:** every MT5 login the dashboard has synced, each with its own journal in
   `data/journal_<login>.json`.
 - **Bot (EA):** the strategies the bot runs with their settings and results, the live path
@@ -277,13 +281,61 @@ distance, or free margin is short. The switch is mirrored to `<MT5 Common>\Files
 and the EA rejects every request while it reads `1`, so the stop also holds for anything else that
 writes to `orders.csv`. After editing the EA, copy it to MT5's `MQL5\Experts` folder and compile.
 
+Three more checks look at the request itself. They need no switch: each passes again by itself.
+
+* **The day's budget** (`RISK_BUDGET_CHECK`). The daily stop above acts once the loss is there. This
+  check acts before: it adds what is already lost today, what the open positions would still lose
+  at their stops (a stop that locks in a profit still gives back the part above it; a request the
+  EA has not answered yet counts as a position) and what this request loses at its own stop. If
+  that sum is over `RISK_DAILY_LOSS_PCT`, the request is refused and the reply shows the four
+  numbers. A position without a stop has no such number: its floating loss counts, the rest does
+  not, and the reply says how many there are.
+* **Open positions** (`RISK_MAX_OPEN`, 3). Refused while that many are open, yours included. The EA
+  has the same limit (`InpMaxPositions`); the bot now says so before writing the request instead
+  of the EA rejecting it afterwards.
+* **A run of losses** (`RISK_LOSS_STREAK`, 3, and `RISK_COOLDOWN_MIN`, 60). After three losing trades
+  in a row (EA system tests left out) new requests wait until an hour after the last of them
+  closed. Telegram tells you once when the pause starts. The signal is still followed meanwhile.
+
+All three count the whole account, because the money at risk is the same whoever opened the trade,
+but they only hold back the bot's requests: a position you open by hand in MT5 is not blocked, and
+nothing is ever closed. The Risk page shows the three readings next to the daily and drawdown
+meters. `check_risk_gate.py` runs the gate on made-up accounts (a stand-in for MT5, a temporary
+data folder, no Telegram) and compares every refusal with numbers worked out by hand.
+
+**Analysis card.** `premarket_scanner/market_card.py` reads the finished bars of one timeframe (M5,
+M15, H1 or H4) and says what they show: the trend (EMA 20 / 50 / 200 with ADX), volatility (ATR
+against its own median), how many of five indicators point up or down (a side counts as clear from
+3 of 5; a difference too small to matter counts for neither side), and two scenarios: "if a
+bar closes above X, the next level is Y, and it is off below Z", and the mirror image downwards.
+The levels are the 20-bar high and low, EMA 50 and 200, the two latest days' highs and lows and
+round numbers; one nearer than a quarter of an ATR is passed over and two at the same place count
+once. The card is on the dashboard's first page under the chart, with its own timeframe buttons,
+and in Telegram as `/card`. The layout follows the card Vembit's chat assistant shows. Three things
+were added because of what that card did on a weekend (flat bars from a closed market read as a
+strong uptrend):
+
+* it says how old its last price is, and with a quote older than `STALE_QUOTE_MIN` it says the
+  market is closed before anything else;
+* it never reads the bar still forming, and it reads nothing when half of the last 30 bars have
+  no range at all (a feed that is not moving);
+* it shows what the bot's own tested rule (Trend-join) says of the same symbol, whether the time
+  and news filter is holding signals back, and the next high-impact US release.
+
+It is a reading aid. It is not a signal, it predicts nothing and nothing in it can write an order
+request: buying the break of a recent high is the kind of rule the rule lab found no edge in on
+gold. `check_market_card.py` compares its indicators with the rule lab's, its readings with
+made-up markets worked out by hand, and the dashboard's and Telegram's steps on a stand-in for MT5.
+
 **From a phone or another PC.** Port 8790 never leaves this PC. With `DASHBOARD_REMOTE_ENABLED=true`
 the dashboard also listens on port 8792, where every page and every API call needs a signed-in
 session, and the scheduler opens a second Cloudflare quick tunnel to that port only. Set the
 password with `python dashboard_password.py` (at least 10 characters; only a salted hash is kept
 in `data/dashboard_auth.json`), restart the bot, and the link arrives in the owner chat. It changes
 at every restart. Sessions last 12 hours and end when the bot restarts; five wrong passwords lock
-the login for 15 minutes and you are told on Telegram. Without a password the port and the tunnel
+the login for 15 minutes and you are told on Telegram. "ลืมรหัสผ่าน?" on the sign-in page sends an
+8-digit code to the owner chat (good for 10 minutes, one use, five tries, one code every two
+minutes); with it you set a new password in the browser, without a restart. Without a password the port and the tunnel
 stay off. Anyone with the link and the password sees the account and can use the stop button, so
 keep both to yourself.
 
@@ -591,6 +643,67 @@ says how late it noticed. Open trade: `data/daytrade_state.json`; every closed p
 `data/daytrade_paper.jsonl`. Replaying the module over the last 30 FX days gave the same
 side, exit and result as the backtest on every day.
 
+## Paper mode for rule files
+
+A backtest and a parameter sweep both look at bars that already exist. Paper mode follows a rule
+file forward: it starts counting at the bar that is forming when the run is first seen and adds
+every bar that closes after it. Nothing is sent to MT5. It is the step Vembit's bot builder puts
+between a backtest and going live.
+
+```
+PAPER_RULES=rules/ema9_21_rsi.txt@M15, rules/vembit/macd_rsi.txt@H1, rules/pjwins_as_vembit_wrote.txt@M15
+```
+
+Each entry is a rule file of the rule lab and a timeframe (`M5 M15 M30 H1 H4`; a third part
+`@SYMBOL` when it is not the first watched symbol). The three defaults are rules as they were
+published: Vembit's default custom rule, its MACD + RSI strategy and the Instagram rule set as
+Vembit's own AI wrote it down. None is a setting picked by a sweep; picking by the past is what
+the sweeps showed not to help.
+
+How a run is kept. Every five minutes (xx:02, xx:07, ...) `premarket_scanner/paper.py` asks MT5
+for the bars from a fixed bar well before the run began and lets the rule lab's engine replay the
+strategy over those that have closed. What the engine returns is the record. So backtest, sweep
+and paper share one engine and one set of assumptions: a rule is read when a bar closes, the
+entry is at the next bar's open, `PAPER_COST` (0.30) comes off every round trip, a bar that
+touches stop and target counts as the stop.
+
+* The start is the bar the clock is in when the run is first seen, even when the terminal's newest
+  bar is an older one (a closed market, or a terminal that has just been opened and still shows
+  the bars it had when it was closed). A run never counts a bar from before it began.
+* Nothing is lost while MT5 or the bot is off. The bars of that time are replayed when both are
+  back.
+* A trade shows up after the bar it happened on has closed, so up to one bar late. The newest
+  bar is read 20 seconds after its end at the earliest, or once a newer bar exists.
+* The cost is fixed when a run starts. Editing a rule file ends its run (kept, with its trades,
+  under "ended") and starts a new one from that moment; a new comment, note or name does not.
+* If a later pass disagrees with what was recorded (the broker changed its history), the record
+  follows the bars and the run counts the revision.
+* A run with fewer than 30 closed trades says that its result cannot be read yet.
+
+Where to see it: the Bot page of the dashboard ("🧾 เทรดกระดาษ"), `/paper` or the menu button in
+Telegram, and `python paper_once.py --status` in a terminal (`python paper_once.py` does one
+pass by hand). `PAPER_NOTIFY=true` sends the owner a note at every paper open and close; it is off
+by default, because a 15-minute rule trades several times a day. The record is
+`data/paper_rules.json`; `data/paper_events.jsonl` keeps what each pass found, in the order it
+was found.
+
+`check_paper.py` runs paper mode on a stand-in for the terminal: a market made by hand fed one
+bar at a time, then weeks of gold bars walked through in uneven steps, where the record must be
+the rule lab's own trade list at every point and may never change afterwards, with MT5 closed
+for a stretch and a newest bar full of wild numbers on every pass. It also checks that the module
+asks the terminal for bars and symbol facts only and writes nothing but its two files.
+
+`check_paper_mt5.py` asks whether the real terminal behaves the way that stand-in does. Run it by
+hand while MT5 is open and the market is ticking; it reads bars, symbol facts and the last tick,
+writes into a temp folder and never starts MT5. It compares the broker's clock as paper mode works
+it out with the terminal's own last tick, checks that the newest bar is the forming one and that a
+range request starts at the bar asked for, then lets `paper.tick` itself run on the real terminal
+with the start of each run moved back by hand (960 M15 bars, 700 H1 bars) and a clock stepped
+forward: the record may only grow, and at the end it must be the rule lab's run on bars fetched by
+another call, trade for trade. Last, it compares the bot's own record with the bars. On 2026-12-01
+(MetaQuotes-Demo) all of it held: the clock within a second of the last tick, 30, 24 and 8 trades
+equal to the lab's, and only bar and symbol requests made.
+
 # Scheduling
 
 The schedule is defined in **US Eastern time** so it stays correct across US
@@ -603,6 +716,7 @@ weekdays:
 | Scanner B, Trend-join Long | 08:35, 09:05, ... 14:35 (5 min after each Scanner A run, until 15:00) | `STRATEGY_OFFSET_MIN`, `STRATEGY_END_ET` |
 | Telegram report | after every run above | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
 | Paper day-trade test | every 5 min at xx:01, weekdays (alerts only on an entry or exit) | `DAYTRADE_ENABLED`, `DAYTRADE_SYMBOLS` |
+| Paper mode for rule files | every 5 min at xx:02, every day (silent unless `PAPER_NOTIFY`) | `PAPER_ENABLED`, `PAPER_RULES` |
 
 Scanner B signals only count as valid in the regular session at or after
 `STRATEGY_START_ET` (10:00); earlier runs report "No valid setups yet".
@@ -710,6 +824,8 @@ overwrites that day's file.
 | `SCALP_COACH_ENABLED`, `SCALP_MAX_HOLD_MIN`, `SCALP_NO_SL_GRACE_S` | `true`, `10`, `60` | Scalping assistant (`premarket_scanner/scalp_coach.py`): the journal page reviews the trades you opened yourself (win rate against the break-even rate of your own win/loss sizes, results by holding time, session and hour), and an open position without a stop or held past the limit is flagged on the dashboard and once on Telegram. It never places, changes or closes an order. |
 | `GO_LIVE_MIN_TRADES`, `GO_LIVE_MIN_WEEKS`, `GO_LIVE_MIN_AVG_R`, `GO_LIVE_MIN_PF`, `GO_LIVE_MAX_DD_R`, `GO_LIVE_MAX_LOSS_STREAK`, `GO_LIVE_MIN_EA_TRADES` | `30`, `8`, `0.10`, `1.2`, `10`, `8`, `10` | Demo-to-real checklist on the dashboard's risk page: closed Trend-join signals, weeks running, average R, profit factor, deepest drawdown in R, longest losing run, EA-filled signals. It only reports (`premarket_scanner/readiness.py`). |
 | `EA_RISK_PCT` | `1.0` | Percent of balance risked to the stop when sizing a request. |
+| `RISK_GATE_ENABLED`, `RISK_DAILY_LOSS_PCT`, `RISK_MAX_DRAWDOWN_PCT`, `RISK_MAX_SPREAD_PCT` | `true`, `2`, `8`, `10` | Risk gate: the loss of the day and the fall from the highest equity (both in percent) at which the stop switches on by itself, and the spread, in percent of the stop distance, above which a request is refused. 0 turns a limit off. |
+| `RISK_BUDGET_CHECK`, `RISK_MAX_OPEN`, `RISK_LOSS_STREAK`, `RISK_COOLDOWN_MIN` | `true`, `3`, `3`, `60` | Risk gate, per request: refuse it when its stop plus the open positions' stops would take the day past `RISK_DAILY_LOSS_PCT`; refuse it while this many positions are open; after this many losses in a row, wait this many minutes from the last one. 0 turns a number off. |
 | `EA_TP_R` | `1.0` | Take-profit written to the request, in R (0 = none; the bot still trails). |
 | `EA_REQUEST_MAX_AGE_MIN` | `15` | Informational; the EA's `InpMaxAgeMinutes` enforces it. |
 | `TELEGRAM_COMMANDS_ENABLED` | `true` | Long-poll Telegram for button presses and /commands. |
@@ -738,6 +854,9 @@ overwrites that day's file.
 | `STALE_QUOTE_MIN` | `30` | Skip symbols whose quote is older than this (market closed). |
 | `DAYTRADE_ENABLED` | `false` | Paper day-trade test: previous-day high/low breakout on 15-minute bars, owner chat only, no orders. |
 | `DAYTRADE_SYMBOLS` | `USDJPY` | Pairs for the paper day-trade test (MT5 symbol names). |
+| `PAPER_ENABLED` | `true` | Paper mode for rule files: the rule lab's engine on the bars that close from now on, no orders. |
+| `PAPER_RULES` | three rule files, see above | The runs, comma separated: `rule file@timeframe` (`M5 M15 M30 H1 H4`), optionally `@SYMBOL`. |
+| `PAPER_COST`, `PAPER_NOTIFY` | `0.30`, `false` | Price difference taken off every paper round trip (fixed when a run starts), and whether the owner gets a Telegram note at every paper open and close. |
 
 ## How a scan works
 
@@ -805,6 +924,12 @@ premarket_scanner/dashboard.py    live dashboard server; dashboard.html is the p
 premarket_scanner/mt5_portfolio.py account snapshot + position opened/closed alerts (read-only)
 premarket_scanner/ea_bridge.py    order request / result files for the EA, risk-based lot sizing
 premarket_scanner/telegram_commands.py  owner-only buttons and /commands (long polling)
+premarket_scanner/market_card.py  analysis card: trend, volatility, indicator count and two scenarios (reads, never orders)
+check_market_card.py              checks the analysis card (indicators, made-up markets, dashboard and Telegram steps)
+premarket_scanner/paper.py        paper mode: rule files followed forward on closed bars by the rule lab's engine (no orders)
+paper_once.py                     one paper pass by hand, or --status for the saved record
+check_paper.py                    checks paper mode on a stand-in terminal against the rule lab, bar by bar
+check_paper_mt5.py                the same question put to the real terminal (MT5 open; reads bars only)
 mt5_ea/SignalBotBridge.mq5        Expert Advisor skeleton that reads requests and writes results (no order line)
 premarket_scanner/filters.py      session / Friday / news filters shared by live watch and backtest
 premarket_scanner/backtest.py     backtest engine and reports
@@ -823,3 +948,102 @@ None of them changes what the bot does.
 | `backtest_gold.py` | Gold only: what raises the win rate, and does the short side pay? | See the table it prints; `--source mt5 --days 3650` uses about 10 years. |
 | `backtest_gold_short.py` | Gold: can any short rule (3 regimes x slope x ADX x 2 entries x 5 exits = 120 sets) earn its place? Rules are ranked before 2022 and tested after. | None: 3 of 120 were positive before 2022, 1 stayed positive after, best +0.05R per trade. Shorts stay off. |
 | `backtest_gold_scalp.py` | Gold scalping on M5, both sides: EMA pullback, opening-range breakout, momentum bar, band fade (50 rule sets, cost 0.30 per round trip, ranked before 2026-03 and tested after). | None: 3 of 50 positive in the first part, 1 in both, best +0.04R / +0.02R per trade. |
+| `backtest_vembit_ema.py` | The EMA 20/50 rules written for Vembit AI Desk on gold M15, both sides: close on the right side of EMA50 plus a close crossing EMA20, out on a close back across EMA20, stop 0.30% / target 0.60%, cost 0.30 dollars per ounce per round trip (4.2 years, 7,834 trades). `--side long` and `--weekend-flat` are the two variants tried. `check_vembit_ema.py` re-checks a saved trade list against the saved bars without sharing any code. | No edge: 23% wins, -0.03R per trade after costs (+0.01R before), both sides negative. Long only: -0.015R per trade, about zero at a 0.20 cost. Flat before the weekend: -202R in total instead of -212R, worst trade -3.3R instead of -6.2R. 82% of trades end at the EMA20 exit, so the stop and target sizes decide little. |
+| `backtest_vembit_scalp.py` | A trend-pullback scalp rule set for Vembit AI Desk taken from an Instagram clip that promotes it: EMA 200 and EMA 9/21 trend, ADX and DI, session VWAP, RSI(7) crossing 40 / 60, an ATR filter; out at an EMA 21 cross, RSI 80 / 20 or ADX under 16; stop 0.15%, target 0.25%. Both sides on gold M1 (3.5 months), M5 (17 months) and M15 (4.2 years), same engine and cost unit as the row above. `check_vembit_scalp.py` re-checks a saved trade list without sharing any code. | No edge: per trade after a 0.30 cost M1 +0.01R (252 trades, give or take 0.09R), M5 -0.01R (567 trades), M15 -0.19R (548 trades, negative before costs too). Single months on M1 run from -0.11R to +0.06R per trade, so a 30-day test says little. |
+| `rule_lab.py` | Any strategy written in the rule language of Vembit's bot builder (`ema(9) crosses_above ema(21) and rsi(14) > 50`), replayed on MT5 bars of any timeframe from M1 to D1. Rule files live in `rules/`; one file prints a full report, several print one line each. See "Rule lab" below. `check_rule_lab.py` checks it four ways, the last against 20 backtests run in Vembit's own builder. | On gold after a 0.30 cost. The Instagram rule set as Vembit's AI rewrote it (three entry filters dropped, stop 0.3%, target 0.5%): M15 over 4.2 years, 705 trades, 25.5% wins, -0.075R per trade, negative before costs too; Vembit's own desk test of those rules gave +1.35% over 30 days and -7.18% over 90. Twelve of Vembit's 31 ready strategies can be written in the language: the four mean-reversion ones (60 to 67% wins) lost on H1 over 17 years and on M15 over 4.2; the trend-following ones summed to between +20% and +135% of the price on H1, against +117% for holding gold, and to between -82% and +84% on M15, against +75%. |
+| `rule_sweep.py` | Does choosing a rule's settings on the first 70% of the bars help on the 30% after it? One rule file with `{names}` and `sweep` lines, every combination replayed by the lab's engine. See "Parameter sweep" below. `check_rule_sweep.py` checks it five ways. | On four rule families on gold: mostly not. EMA cross on M15 and MACD + RSI on H1: the picks stayed positive, but the average setting did better (rank correlation -0.48 and -0.02). EMA cross on M5: the picks kept their lead (+0.55), over 17 months that all lie in one stretch of the market. Bollinger reversion lost at all 24 settings in both parts on M5 and M15; the Instagram rule set had no positive setting to pick. Trend rules won at nearly every setting since 2025 and lost at most of them before. |
+
+### Rule lab
+
+`rule_lab.py` replays a strategy written as text. The language is the one Vembit's bot builder and AI Desk
+accept, so a rule can be moved between the two and tested here on years of bars instead of 30 or 90 days.
+
+```bash
+.venv\Scripts\python rule_lab.py rules\ema9_21_rsi.txt                      # gold M15 from MT5, full report
+.venv\Scripts\python rule_lab.py rules\ema9_21_rsi.txt --timeframe H1       # M1 M5 M15 M30 H1 H4 D1
+.venv\Scripts\python rule_lab.py "rules\vembit\*.txt" --timeframe H1        # several files, one line each
+.venv\Scripts\python rule_lab.py --long "close crosses_above ema(50) and rsi(14) > 50" --sl 0.3 --tp 0.6
+.venv\Scripts\python rule_lab.py rules\x.txt --bars-csv output\bars_vol_XAUUSD_M15.csv   # saved bars, MT5 closed
+.venv\Scripts\python check_rule_lab.py
+```
+
+A rule file is `key: value` lines: `long`, `short`, `exit long`, `exit short` (Vembit's own labels such as
+"go long when" work too), `opposite`, `stop loss` and `take profit` in percent of the entry price, `stop atr`,
+`take profit atr`, `take profit r`, `max bars`, `exit hour`, `side`. A rule is conditions joined with `and`,
+groups joined with `or`; a condition compares two values (`>`, `<`, `>=`, `<=`, `crosses_above`,
+`crosses_below`) or is a candle pattern. Values: `close open high low ema(n) sma(n) rsi(n) atr(n) adx(n)
+plus_di(n) minus_di(n) macd(f,s,sig) macd_signal(..) macd_hist(..) bb_upper(n,k) bb_mid(n,k) bb_lower(n,k)
+stoch_k(k,smooth,d) stoch_d(..) vwap(n) donchian_high(n) donchian_low(n) session_high(a,b) session_low(a,b)
+prev_day_high prev_day_low hour weekday`, any of them `[k]` bars back. `rule_lang.py` says how each is worked out.
+
+The report: results after costs for all trades, each side and before costs, the average per trade with twice its
+standard error, results by exit, by year, on the first 70% and the last 30% of the bars, at five cost levels, and
+one sentence on what the numbers can carry. `rules/vembit/` holds Vembit's ready strategies that the language can
+express, with Vembit's default settings.
+
+What the comparison with Vembit's own backtests settled (its help note does not say): a rule is read on a bar's
+close and filled at the next open; the opposite signal turns a trade around at one price, but a side that is
+being closed is not opened again on that bar; `session_high(a,b)` has a value only after its window is over; an
+inside bar must be strictly inside; a percent stop is measured from the fill, an ATR stop and an ATR or R target
+from the close that gave the signal (`--levels-from signal` does the same here; the default measures from the
+fill); the daily close hour closes a trade at the next bar's open. Vembit's rule boxes take at most six
+conditions per rule and offer `vwap` for crypto only; the lab takes more and says so in the report.
+Not replayed anywhere: the desk's "AI double-check" and "News veto". Vembit's own test page says the same.
+
+### Parameter sweep
+
+`rule_sweep.py` tries one rule with several settings. It ranks them on the first 70% of the bars and shows what
+every one of them did on the 30% after it. Vembit's optimizer does this with up to nine settings and shows the
+best five; here the second part is shown for all, because that is what tells whether picking helped.
+
+```bash
+.venv\Scripts\python rule_sweep.py rules\sweeps\ema_cross.txt                       # gold M15 from MT5
+.venv\Scripts\python rule_sweep.py rules\sweeps\macd_rsi.txt --timeframe H1 --bars-csv output\bars_vol_XAUUSD_H1.csv
+.venv\Scripts\python rule_sweep.py rules\ema9_21_rsi.txt --set "stop loss=1,2,3" --set "take profit=0,2,4"
+.venv\Scripts\python rule_sweep.py rules\sweeps\ema_cross.txt --side short         # one side alone
+.venv\Scripts\python check_rule_sweep.py
+```
+
+A sweep file is a rule file with `{names}` where a number is to be tried and one `sweep` line per name:
+`sweep fast: 5, 9, 13` (every value with every value of the other lines), `sweep up, down: 50/50, 55/45`
+(names that move together), `where: fast < slow` (combinations to leave out). A name that is not in the rules
+is taken as a setting of the file (`sweep take profit: 0, 2, 4`), and `--set` adds or replaces a line from the
+command line, so any rule file can be swept as it is. The other options are the lab's.
+
+How to read the report:
+
+* Every setting is replayed once over all the bars and its trades are divided by the time they were opened.
+  The ranking uses the first part only, by SUM % (every trade's result in percent of the price, added up,
+  after costs). A setting with fewer than 30 trades there is not ranked.
+* For each pick the table gives the second part with twice the standard error of its average trade, and a
+  word: `รอด` (still positive), `รอด*` (positive and the band clear of zero), `ไม่รอด`, `เทรดน้อย`.
+* `NEAR %` is the average first-part result of the settings one step away. A pick far above its neighbours
+  is a peak in the noise.
+* Below the table: how many of all settings were positive in each part, the average second part of the picks
+  against the average of all, and the rank correlation between the two parts (+1: what was better before was
+  better after; 0: unrelated; negative: the reverse). Picks that do no better than the average setting mean
+  that picking did not help, whatever the best pick did.
+* When most settings win in one part and lose in the other, the report says so: the period decided, not the
+  setting.
+
+The more settings are tried, the better the best looks by luck, and every further sweep judged on the same
+last 30% wears that part out as a test. Results go to `output/rule_sweep_<name>_<timeframe>_<date>.json`, with
+one row per setting in the `.csv` and the first pick as a rule file (`_top1.txt`) for `rule_lab.py`.
+`check_rule_sweep.py` works a small market out by hand and compares every combination with the lab's own run
+of it, trade for trade. The checks were themselves tried by breaking the sweep one place at a time.
+
+What the four sweeps in `rules/sweeps/` gave on gold after a 0.30 cost (November 2026):
+
+| Sweep | Bars | Positive before the split | Positive after | What it shows |
+|---|---|---|---|---|
+| `ema_cross` (EMA cross with RSI, 45 settings) | M15, 4.2 years, split 2025-08 | 18 of 45 | 44 of 45, average +33% of the price against +9% for holding | Rank correlation -0.48: the best before were among the worst after. Short side alone: 0 of 45 before, 39 after. |
+| `ema_cross` | M5, 1.4 years, split 2026-06 | 40 of 45 | 42 of 45, average +10% while gold fell 12% | All of it lies inside the later period of the row above. Long side alone: 45 before, 15 after. Short side alone: 10 before, 45 after. |
+| `macd_rsi` (MACD cross with an RSI band, 48 settings) | H1, 17 years, split 2021-10 | 42 of 48 | 48 of 48, average +56% against +71% (not compounded) for holding | The default 12/26 with cap 70 was first before and below the average after; rank correlation -0.02. |
+| `macd_rsi` | M15, 4.2 years | 0 of 48 | 48 of 48, average +30% | The two parts point opposite ways at every setting. |
+| `band_revert` (Bollinger reversion, 24 settings) | M5 and M15 | 0 of 24 | 0 of 24 | Up to 66% wins and a loss at every setting, in both parts, on both timeframes. |
+| `pjwins` (the Instagram rule set, 36 settings) | M5 and M15 | 0 of 24 and 0 of 32 ranked | 11 of 24 (average -0.3%) and 3 of 32 | Nothing to pick. |
+
+On these families the setting decides little; the family and the period decide. Vembit's default 9/21 cross
+on M15 lost in every half-year from 2022-H2 to 2024-H2 and gained in every one since; its short side lost
+seven half-years running and gained only in 2026, while gold fell from 5,598 (2026-01-29) to 3,653. A result
+that appears at every setting at once, in one stretch of the market, is that stretch.

@@ -32,8 +32,10 @@ FOMC_DATES = {
 }
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 CALENDAR_TTL = 60 * 60
+CALENDAR_RETRY_S = 5 * 60                 # after a failed download, leave the site alone this long
 _cal_lock = threading.Lock()
 _cal_cache: tuple[float, list[dict]] | None = None
+_cal_failed_at = 0.0
 
 
 def daily_adx(high, low, close, n: int = 14) -> float | None:
@@ -87,12 +89,14 @@ def in_recurring_blackout(d: date, utc_hour: int) -> bool:
 # Live calendar ---------------------------------------------------------------------
 def weekly_events() -> list[dict]:
     """This week's high-impact events from ForexFactory: [{time(utc datetime), currency, title}]."""
-    global _cal_cache
+    global _cal_cache, _cal_failed_at
     if not config.NEWS_CALENDAR_ENABLED:
         return []
     with _cal_lock:
         if _cal_cache and time.time() - _cal_cache[0] < CALENDAR_TTL:
             return _cal_cache[1]
+        if time.time() - _cal_failed_at < CALENDAR_RETRY_S:       # it just failed: the last list, or none
+            return _cal_cache[1] if _cal_cache else []
     events: list[dict] = []
     try:
         resp = requests.get(CALENDAR_URL, headers={"User-Agent": config.USER_AGENT}, timeout=20)
@@ -108,6 +112,7 @@ def weekly_events() -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         log.warning("news calendar unavailable (%s); using recurring NFP/FOMC rule only", exc)
         with _cal_lock:
+            _cal_failed_at = time.time()
             if _cal_cache:
                 return _cal_cache[1]
         return []

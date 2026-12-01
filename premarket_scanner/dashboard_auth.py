@@ -3,6 +3,9 @@
 The password is never stored: ``data/dashboard_auth.json`` keeps a salted PBKDF2 hash, written by
 ``dashboard_password.py``. Sessions live in memory, so every restart signs everyone out. Five wrong
 passwords in a row lock the login for 15 minutes, for everybody: the page has one owner.
+
+A forgotten password is replaced with a one-time code (``Reset``). The caller sends the code to the
+owner's Telegram chat, so only somebody who can read that chat can set a new password.
 """
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import threading
@@ -26,6 +30,10 @@ SESSION_S = 12 * 3600
 MAX_FAILURES = 5
 LOCK_S = 15 * 60
 COOKIE = "gt_session"
+RESET_DIGITS = 8
+RESET_VALID_S = 10 * 60
+RESET_COOLDOWN_S = 2 * 60       # between two codes, so the link alone cannot flood the owner's chat
+RESET_MAX_TRIES = 5             # wrong codes before the code is thrown away
 
 
 def auth_file() -> Path:
@@ -114,3 +122,71 @@ class Sessions:
     def logout(self, token: str | None) -> None:
         with self._lock:
             self._tokens.pop(token or "", None)
+
+    def sign_out_all(self) -> None:
+        """After a password change: every session ends and the wrong-password lock is lifted."""
+        with self._lock:
+            self._tokens.clear()
+            self._failures = 0
+            self._locked_until = 0.0
+
+
+class Reset:
+    """One code at a time for setting a new password. Kept in memory: a restart cancels it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._digest = b""
+        self._expires = 0.0
+        self._tries = 0
+        self._next_issue = 0.0
+
+    def wait_for(self) -> int:
+        """Seconds until another code may be asked for (0 = now)."""
+        with self._lock:
+            return max(0, math.ceil(self._next_issue - time.monotonic()))
+
+    def pending(self) -> bool:
+        with self._lock:
+            return bool(self._digest) and self._expires > time.monotonic()
+
+    def issue(self) -> str | None:
+        """A new code, replacing any earlier one; None while the cooldown runs."""
+        with self._lock:
+            now = time.monotonic()
+            if now < self._next_issue:
+                return None
+            code = "".join(secrets.choice("0123456789") for _ in range(RESET_DIGITS))
+            self._digest = hashlib.sha256(code.encode()).digest()
+            self._expires = now + RESET_VALID_S
+            self._tries = 0
+            self._next_issue = now + RESET_COOLDOWN_S
+            return code
+
+    def cancel(self) -> None:
+        """The code could not be delivered: forget it and allow another request at once."""
+        with self._lock:
+            self._digest, self._expires, self._next_issue = b"", 0.0, 0.0
+
+    def redeem(self, code: str, password: str) -> str:
+        """Set ``password`` for the right code. Returns "ok", "weak", "expired" or "wrong".
+
+        A password that is too short costs nothing; a wrong code counts, and after
+        ``RESET_MAX_TRIES`` of them the code is gone ("expired").
+        """
+        if len(password) < MIN_LENGTH:
+            return "weak"
+        digest = hashlib.sha256("".join(code.split()).encode()).digest()
+        with self._lock:
+            if not self._digest or self._expires <= time.monotonic():
+                self._digest = b""
+                return "expired"
+            if not hmac.compare_digest(digest, self._digest):
+                self._tries += 1
+                if self._tries >= RESET_MAX_TRIES:
+                    self._digest = b""
+                    return "expired"
+                return "wrong"
+            self._digest = b""                  # one use only
+            set_password(password)
+            return "ok"
