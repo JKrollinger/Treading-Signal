@@ -62,6 +62,11 @@ def _gap_pct(it: special.SpecialItem) -> float | None:
     return (it.yesterday_close / it.sma200 - 1.0) * 100.0
 
 
+def group_sides() -> tuple[str, ...]:
+    """The sides whose alerts reach the groups: sell alerts stay with the owner unless GROUP_SELL_ALERTS is on."""
+    return tuple(s for s in special.allowed_sides() if s == "buy" or config.GROUP_SELL_ALERTS)
+
+
 def _line(it: special.SpecialItem, thai: bool) -> str:
     name = f"{it.name} ({it.symbol})"
     if it.price is None:
@@ -71,6 +76,15 @@ def _line(it: special.SpecialItem, thai: bool) -> str:
     if gap is None or it.uptrend is None:
         return f"• {name} {price} — " + ("ยังคำนวณเส้นเฉลี่ย 200 วันไม่ได้" if thai else "200-day average unavailable")
     near = abs(gap) < NEAR_LINE_PCT
+    sides = group_sides()
+    if not it.uptrend and "sell" in sides:               # the sell side is on, and this is its side of the average
+        if thai:
+            return f"• {name} {price} — ต่ำกว่าเส้นเฉลี่ย 200 วัน {abs(gap):.1f}% ✅ รอราคาทำจุดต่ำสุดใหม่ (ฝั่งขาย)"
+        return f"• {name} {price} — {abs(gap):.1f}% below the 200-day average ✅ waiting for a new low (sell side)"
+    if it.uptrend and "buy" not in sides:
+        if thai:
+            return f"• {name} {price} — เหนือเส้นเฉลี่ย 200 วัน {gap:.1f}% {DOWN}" + (" ใกล้เส้นแล้ว" if near else "") + " (ระบบขายเฉพาะขาลง)"
+        return f"• {name} {price} — {gap:.1f}% above the 200-day average {DOWN}" + (" (close)" if near else "") + " (sells only below it)"
     if it.uptrend:
         if thai:
             return f"• {name} {price} — เหนือเส้นเฉลี่ย 200 วัน {gap:.1f}% ✅ รอราคาทำจุดสูงสุดใหม่"
@@ -83,19 +97,28 @@ def _line(it: special.SpecialItem, thai: bool) -> str:
 def build_message(items: list[special.SpecialItem], open_recs: list[dict], now: datetime, thai: bool) -> str:
     day = now.astimezone(BKK).strftime("%d/%m")
     every = config.SPECIAL_WATCH_INTERVAL_MIN
+    sides = group_sides()
+    word_th = {("buy",): "สัญญาณซื้อ", ("sell",): "สัญญาณขาย"}.get(sides, "สัญญาณ")
+    word_en = {("buy",): "buy signal", ("sell",): "sell signal"}.get(sides, "signal")
     if thai:
-        lines = [f"📊 สรุปประจำวัน {day} — ยังไม่มีสัญญาณซื้อใหม่"]
+        lines = [f"📊 สรุปประจำวัน {day} — ยังไม่มี{word_th}ใหม่"]
     else:
-        lines = [f"📊 Daily status {day} — no new buy signal"]
+        lines = [f"📊 Daily status {day} — no new {word_en}"]
     lines += [_line(it, thai) for it in items]
     if open_recs:
         tags = ", ".join(special_watch._tag(r) for r in open_recs)
         lines.append(f"📌 สัญญาณที่ยังถืออยู่: {tags}" if thai else f"📌 Still open: {tags}")
     if thai:
-        lines.append("สัญญาณซื้อจะมาเมื่อราคาปิดเหนือเส้นเฉลี่ย 200 วัน แล้วขึ้นทำจุดสูงสุดใหม่เหนือของเมื่อวาน")
+        if "buy" in sides:
+            lines.append("สัญญาณซื้อจะมาเมื่อราคาปิดเหนือเส้นเฉลี่ย 200 วัน แล้วขึ้นทำจุดสูงสุดใหม่เหนือของเมื่อวาน")
+        if "sell" in sides:
+            lines.append("สัญญาณขายจะมาเมื่อราคาปิดใต้เส้นเฉลี่ย 200 วัน แล้วลงทำจุดต่ำสุดใหม่ใต้ของเมื่อวาน")
         lines.append(f"บอทยังเฝ้าตลาดทุก {every} นาที มีสัญญาณจะแจ้งทันที")
     else:
-        lines.append("A buy signal needs a close above the 200-day average, then a new high above yesterday's.")
+        if "buy" in sides:
+            lines.append("A buy signal needs a close above the 200-day average, then a new high above yesterday's.")
+        if "sell" in sides:
+            lines.append("A sell signal needs a close below the 200-day average, then a new low below yesterday's.")
         lines.append(f"The bot still checks every {every} minutes and alerts the moment one appears.")
     return "\n".join(lines)
 
@@ -117,6 +140,9 @@ def send_daily(now: datetime | None = None, path: Path | None = None) -> str | N
     last = state.get("last_signal_at")
     if last and now - datetime.fromisoformat(last) < timedelta(hours=QUIET_HOURS):
         log.info("group status: skipped, an entry signal reached the groups at %s", last)
+        return None
+    if not group_sides():
+        log.info("group status: the groups get no alerts of the side that is switched on (GROUP_SELL_ALERTS is off); nothing sent")
         return None
     thai = tg.is_thai()
     items = special.fetch_special(thai=thai)

@@ -1,6 +1,8 @@
 """Telegram buttons and commands (owner only), via long polling.
 
-* "✅ ยืนยันเข้าเทรด" on a signal -> order request written for the EA (see ea_bridge)
+* "✅ ยืนยันเข้าเทรด" on a signal -> order request written for the EA (see ea_bridge); a button works for its own
+                              signal only, only CONFIRM_MAX_AGE_MIN minutes after it, and only while the
+                              price is within CONFIRM_MAX_DRIFT_R of the signal's entry
 * "🧪 ทดสอบ EA"            -> a fixed minimum-lot BUY XAUUSD that tests the bot -> EA pipeline (not a signal;
                               a real demo position once the EA's InpDryRun is false); the reply lists
                               the signals actually open, with their side, so the two are not confused
@@ -48,7 +50,7 @@ def _save_offset(offset: int) -> None:
 
 def signal_keyboard(symbol: str, day: str) -> dict:
     return {"inline_keyboard": [[
-        {"text": "✅ ยืนยันเข้าเทรด (ส่งให้ EA)", "callback_data": f"trade:{symbol}:{day}"},
+        {"text": f"✅ ยืนยันเข้าเทรด (ภายใน {config.CONFIRM_MAX_AGE_MIN} นาที)", "callback_data": f"trade:{symbol}:{day}"},
         {"text": "❌ ข้าม", "callback_data": f"skip:{symbol}:{day}"},
     ]]}
 
@@ -90,7 +92,19 @@ def send_menu() -> bool:
 
 
 # Actions ------------------------------------------------------------------------------
-def confirm_trade(symbol: str) -> str:
+def _age_text(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    return f"{minutes // 60} ชม. {minutes % 60} นาที" if minutes >= 60 else f"{minutes} นาที"
+
+
+def confirm_trade(symbol: str, day: str | None = None, now: datetime | None = None) -> str:
+    """The confirm button: an order request for the signal being followed, on that signal's side.
+
+    ``day`` is the date the button was made for: a button belongs to one signal (one signal per symbol per day),
+    so the button of an older alert is refused. So is a signal more than CONFIRM_MAX_AGE_MIN minutes old, and
+    one whose price has moved more than CONFIRM_MAX_DRIFT_R of its first risk from the entry (the ask for a buy,
+    the bid for a sell): the lot is sized from the entry, so a fill far from it risks more, or less, than planned.
+    """
     from . import special, special_watch
 
     if halted := ea_bridge.halt_message_th():
@@ -99,17 +113,49 @@ def confirm_trade(symbol: str) -> str:
     name = special.display_name(symbol, True)
     if not rec or rec.get("status") not in special_watch.TRACKING:
         return f"ไม่มีสัญญาณที่ยังเปิดอยู่สำหรับ {name} ({symbol}) จึงไม่ได้ส่งรายการ"
-    sizing = ea_bridge.compute_lots(symbol, float(rec["entry"]), float(rec["stop"]))
+    tag = f"#{rec['no']}" if rec.get("no") else ""
+    which = f"สัญญาณ {tag} ของ {name} ({symbol})" if tag else f"สัญญาณของ {name} ({symbol})"
+    if day and rec.get("date") != day:
+        return (f"⛔ ไม่ได้ส่งรายการ: ปุ่มนี้เป็นของสัญญาณ {name} ({symbol}) วันที่ {day} ซึ่งจบไปแล้ว "
+                f"สัญญาณที่เปิดอยู่ตอนนี้คือ {tag or 'สัญญาณใหม่'} ใช้ปุ่มในข้อความของสัญญาณนั้นแทน")
+    limit = config.CONFIRM_MAX_AGE_MIN * 60
+    age = special_watch.signal_age_s(rec, now)
+    if age is None:
+        return f"⛔ ไม่ได้ส่งรายการ: ไม่รู้เวลาที่{which}เกิด จึงไม่ส่ง"
+    if age > limit:
+        return (f"⛔ ไม่ได้ส่งรายการ: {which} เกิดมา {_age_text(age)}แล้ว เกินเวลาที่กดยืนยันได้ "
+                f"({config.CONFIRM_MAX_AGE_MIN} นาที) ราคาอาจห่างจากจุดเข้าไปแล้ว บอทยังติดตามสัญญาณนี้ให้ตามปกติ")
+    side = special_watch.side_of(rec)                 # the request takes the side of the signal, never a fixed one
+    sell = side == "sell"
+    entry, stop = float(rec["entry"]), float(rec["stop"])
+    distance = stop - entry if sell else entry - stop
+    if distance <= 0:
+        # the trailing stop has crossed the entry: a size worked out from that distance would be far too large
+        return (f"⛔ ไม่ได้ส่งรายการ: สัญญาณของ {name} ({symbol}) เลื่อน S/L ผ่านราคาเข้าไปแล้ว "
+                "การเข้าตอนนี้ไม่ตรงกับแผนของสัญญาณ จึงไม่คำนวณขนาดไม้ให้")
+    from . import mt5_source
+
+    mt5 = mt5_source._mt5() if mt5_source.connect() else None
+    tick = mt5.symbol_info_tick(symbol) if mt5 is not None and mt5.symbol_select(symbol, True) else None
+    price = float((tick.bid if sell else tick.ask) or 0.0) if tick is not None else 0.0        # what a fill would get
+    if price <= 0:
+        return f"⛔ ไม่ได้ส่งรายการ: อ่านราคาตอนนี้ของ {name} ({symbol}) จาก MT5 ไม่ได้ จึงตรวจระยะจากจุดเข้าไม่ได้"
+    first = float(rec.get("risk") or abs(entry - float(rec.get("initial_stop") or stop)))     # the signal's first risk, not the trailed stop's
+    allowed, drift = config.CONFIRM_MAX_DRIFT_R * first, abs(price - entry)
+    if drift > allowed:
+        return (f"⛔ ไม่ได้ส่งรายการ: {which} ราคาตอนนี้ {special_watch._px(price)} ห่างจากจุดเข้า {special_watch._px(entry)} "
+                f"ไป {drift:,.2f} เกินที่ยอมให้ {allowed:,.2f} ({config.CONFIRM_MAX_DRIFT_R:g}R) ล็อตคำนวณจากจุดเข้า "
+                "เข้าตอนนี้ความเสี่ยงจะไม่ตรงกับที่ตั้งไว้ บอทยังติดตามสัญญาณนี้ให้ตามปกติ")
+    sizing = ea_bridge.compute_lots(symbol, entry, stop)
     if sizing is None:
         return f"คำนวณขนาดไม้ของ {symbol} ไม่ได้ (MT5 ไม่พร้อม หรือโบรกเกอร์ไม่มีสัญลักษณ์นี้)"
     risk = float(rec["risk"])
     from . import risk_gate
-    if refusal := risk_gate.pretrade(symbol, sizing["lots"], float(rec["entry"]) - float(rec["stop"]),
-                                     risk_money=sizing.get("risk_money")):
+    if refusal := risk_gate.pretrade(symbol, sizing["lots"], distance, risk_money=sizing.get("risk_money"), side=side):
         return refusal
-    tp = float(rec["entry"]) + config.EA_TP_R * risk if config.EA_TP_R > 0 else 0.0
-    row = ea_bridge.write_order_request(symbol, "BUY", sizing["lots"], float(rec["stop"]), tp,
-                                        float(rec["entry"]), comment=f"trendjoin {rec['date']}")
+    tp = (entry - config.EA_TP_R * risk if sell else entry + config.EA_TP_R * risk) if config.EA_TP_R > 0 else 0.0
+    row = ea_bridge.write_order_request(symbol, "SELL" if sell else "BUY", sizing["lots"], stop, tp,
+                                        entry, comment=f"trendjoin {rec['date']}")
     return ea_bridge.fmt_request_th(row, sizing, name)
 
 
@@ -160,7 +206,7 @@ def open_signals_th() -> list[str]:
         state = {}
     for sym, rec in state.items():
         if isinstance(rec, dict) and rec.get("status") in special_watch.TRACKING:
-            side = rec.get("side", "buy")                      # Scanner C is long only
+            side = special_watch.side_of(rec)
             name = special.display_name(sym, True)
             out.append(f"• Scanner C: {name} ({sym}) {trade_fmt.badge(side)} {trade_fmt.ENTRY} "
                        f"เข้า {special_watch._px(rec['entry'])}")
@@ -232,7 +278,7 @@ HELP_TH = "\n".join([
     f"🧪 ทดสอบ EA (/test)  ทดสอบระบบส่งคำสั่งเท่านั้น: ส่ง BUY {TEST_SYMBOL} 0.01 ล็อตเสมอ ไม่เกี่ยวกับสัญญาณใด "
     "(ถ้า EA ปิดโหมด DryRun จะเปิดไม้จริง)",
     "/menu  เรียกเมนูกลับมา",
-    "ปุ่มบนข้อความสัญญาณ: ยืนยันเข้าเทรด = เขียนรายการสั่งซื้อให้ EA | ข้าม = ไม่ทำอะไร",
+    f"ปุ่มบนข้อความสัญญาณ: ยืนยันเข้าเทรด = เขียนรายการสั่งซื้อหรือขายให้ EA (กดได้ภายใน {config.CONFIRM_MAX_AGE_MIN} นาทีหลังสัญญาณ และราคายังห่างจากจุดเข้าไม่เกิน {config.CONFIRM_MAX_DRIFT_R:g}R) | ข้าม = ไม่ทำอะไร",
 ])
 
 
@@ -257,8 +303,9 @@ def handle_update(upd: dict, send: bool = True) -> list[str]:
             return out
         action, _, rest = data.partition(":")
         symbol = rest.split(":")[0].upper() if rest else ""
+        day = rest.rsplit(":", 1)[1] if ":" in rest else None       # the date of the signal the button was made for
         if action == "trade":
-            text = confirm_trade(symbol)
+            text = confirm_trade(symbol, day)
             _answer(token, cq["id"], "รับคำยืนยันแล้ว") if send else None
         elif action == "skip":
             text = f"ข้ามสัญญาณ {symbol} ตามคำสั่ง (บอทยังติดตามสัญญาณให้ตามปกติ)"

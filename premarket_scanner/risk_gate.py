@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import config, ea_bridge
+from . import config, ea_bridge, trade_fmt
 
 log = logging.getLogger(__name__)
 
@@ -249,11 +249,13 @@ def _position_rows(mt5, positions: list) -> list[dict]:
     return rows
 
 
-def pretrade(symbol: str, lots: float, stop_distance: float, risk_money: float | None = None) -> str | None:
+def pretrade(symbol: str, lots: float, stop_distance: float, risk_money: float | None = None, side: str = "buy") -> str | None:
     """Why this request must not be written right now (Thai), or None when everything is in order.
 
     ``risk_money`` is what the request loses at its stop, in the account currency (the sizing knows
-    it); without it the broker's calculation for ``lots`` over ``stop_distance`` is used.
+    it); without it the broker's calculation for ``lots`` over ``stop_distance`` is used. ``side``
+    decides which quote the request would be filled at (a buy at the ask, a sell at the bid) and
+    which way the terminal is asked to work out the loss and the margin.
     """
     if halted := ea_bridge.halt_message_th():
         return halted
@@ -296,10 +298,12 @@ def pretrade(symbol: str, lots: float, stop_distance: float, risk_money: float |
         return (f"⛔ ไม่ได้ส่งรายการ: มีไม้เปิดอยู่ {len(positions)} ไม้{queued} ถึงเพดาน {config.RISK_MAX_OPEN} ไม้แล้ว"
                 " รอให้มีไม้ปิดก่อน")
     tick_now = mt5.symbol_info_tick(symbol)
+    sell = trade_fmt.is_sell(side)
+    quote = None if tick_now is None else (tick_now.bid if sell else tick_now.ask)       # the price a fill would get
     day_start = float(reading.get("day_start") or 0.0)
     if config.RISK_BUDGET_CHECK and config.RISK_DAILY_LOSS_PCT > 0 and day_start > 0:
-        if risk_money is None and tick_now is not None and tick_now.ask and stop_distance > 0:
-            per_lot, _ = ea_bridge.loss_per_lot(symbol, float(tick_now.ask), float(tick_now.ask) - stop_distance)
+        if risk_money is None and quote and stop_distance > 0:
+            per_lot, _ = ea_bridge.loss_per_lot(symbol, float(quote), float(quote) + stop_distance if sell else float(quote) - stop_distance)
             risk_money = per_lot * float(lots) if per_lot else None
         if risk_money is None:
             log.warning("risk gate: the loss at the stop of %s is unknown, so the day's budget was not checked", symbol)
@@ -327,8 +331,8 @@ def pretrade(symbol: str, lots: float, stop_distance: float, risk_money: float |
     if config.RISK_MAX_SPREAD_PCT > 0 and stop_distance > 0 and spread > stop_distance * config.RISK_MAX_SPREAD_PCT / 100:
         return (f"⛔ ไม่ได้ส่งรายการ: สเปรดกว้างผิดปกติ ({spread:g} = {spread / stop_distance * 100:.1f}% ของระยะ S/L "
                 f"เกินเพดาน {config.RISK_MAX_SPREAD_PCT:g}%) ลองกดยืนยันใหม่เมื่อสเปรดกลับมาปกติ")
-    if tick_now is not None and tick_now.ask:
-        margin = mt5.order_calc_margin(mt5.ORDER_TYPE_BUY, symbol, float(lots), float(tick_now.ask))   # a calculation, not an order
+    if quote:
+        margin = mt5.order_calc_margin(mt5.ORDER_TYPE_SELL if sell else mt5.ORDER_TYPE_BUY, symbol, float(lots), float(quote))   # a calculation, not an order
         if margin is not None and margin > float(acc.margin_free):
             return f"⛔ ไม่ได้ส่งรายการ: มาร์จิ้นไม่พอ (ต้องใช้ {margin:,.2f} มีว่าง {acc.margin_free:,.2f} {acc.currency})"
     return None

@@ -283,7 +283,8 @@ def fmt_request_th(row: dict, sizing: dict | None, name: str | None = None) -> s
     tp_val = float(row["tp"] or 0)
     tp_txt = f"{tp_val:g}" if tp_val else "ไม่ตั้ง"
     side = row["side"]
-    what = "รายการทดสอบที่ส่งให้ EA" if row.get("comment") == "test" else "ส่งรายการสั่งซื้อให้ EA แล้ว"
+    sent = "ส่งรายการสั่งขายให้ EA แล้ว" if trade_fmt.is_sell(side) else "ส่งรายการสั่งซื้อให้ EA แล้ว"
+    what = "รายการทดสอบที่ส่งให้ EA" if row.get("comment") == "test" else sent
     lines = [
         f"📝 {what}: {label} {trade_fmt.badge(side)} {row['lots']} ล็อต",
         f"{trade_fmt.ENTRY} ราคาอ้างอิง {float(row['entry_ref']):g} | {trade_fmt.stop_arrow(side)} S/L {float(row['sl']):g} | "

@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import config, dashboard_auth, decision_log, ea_bridge, market_card, paper, readiness, scalp_coach, filters, mt5_source, risk_gate
+from . import special
 from . import trade_journal as journal
 from .special import display_name
 
@@ -83,8 +84,8 @@ SYNC_EVERY_S = 20.0
 WATCH_EVERY_S = 5.0
 BARS_CACHE_S = 0.5
 CARD_CACHE_S = 15.0             # the analysis card reads finished bars: it need not be redone every second
-CONFIRM_MAX_AGE_S = 30 * 60    # the web confirm button works this long after a signal
-CONFIRM_MAX_DRIFT_R = 0.5      # ... and only while price is within this many R of the signal's entry
+CONFIRM_MAX_AGE_S = config.CONFIRM_MAX_AGE_MIN * 60    # the confirm buttons work this long after a signal (Telegram's too)
+CONFIRM_MAX_DRIFT_R = config.CONFIRM_MAX_DRIFT_R      # ... and only while price is within this many R of the signal's entry
 STALE_TICK_S = 180              # no tick for this long: the market is treated as closed
 MAX_BODY = 16 * 1024
 RESTART_DELAY_S = 30
@@ -268,40 +269,65 @@ class Hub:
             tick = mt5.symbol_info_tick(symbol)
             fresh = tick is not None and now_srv - int(tick.time) < STALE_TICK_S
             price, y_high, day_high = r["price"], r["yesterday_high"], r["day_high"]
+            y_low, day_low = r.get("yesterday_low"), r.get("day_low")
             uptrend = None if r["sma200"] is None else r["yesterday_close"] > r["sma200"]
+            downtrend = None if r["sma200"] is None else r["yesterday_close"] < r["sma200"]
             above = price > y_high
             at_high = price >= day_high * (1 - tol)
+            below = None if y_low is None else price < y_low
+            at_low = None if not day_low else price <= day_low * (1 + tol)
             strong = True if config.ADX_MIN <= 0 else (None if r.get("adx") is None else r["adx"] >= config.ADX_MIN)
-            ready = bool(uptrend and strong and above and at_high)
+            # the side the rules read today: the only one switched on, or the one the 200-day average picks
+            sides = special.allowed_sides()
+            side = sides[0] if len(sides) == 1 else ("buy" if uptrend else ("sell" if downtrend else None))
+            sell = side == "sell"
+            trend_ok, broke, at_extreme = (downtrend, below, at_low) if sell else (uptrend, above, at_high)
+            level, extreme = (y_low, day_low) if sell else (y_high, day_high)
+            ready = bool(side and trend_ok and strong and broke and at_extreme)
             held = filters.check_new_signal(symbol, datetime.now(UTC)) if ready and fresh else None
+            gap = None if level is None else (price - level if sell else level - price)
             out.append({
                 "symbol": symbol, "name": display_name(symbol, True), "price": price, "digits": r.get("digits"), "fresh": fresh,
                 "change_pct": r.get("change_pct"), "uptrend": uptrend, "above": above, "at_high": at_high, "ready": ready,
                 "held": held, "y_high": y_high, "y_close": r["yesterday_close"], "sma200": r["sma200"], "day_high": day_high,
-                "to_breakout": max(y_high - price, 0.0), "sma_gap_pct": (r["yesterday_close"] / r["sma200"] - 1) * 100 if r["sma200"] else None,
+                "to_breakout": None if gap is None else max(gap, 0.0), "sma_gap_pct": (r["yesterday_close"] / r["sma200"] - 1) * 100 if r["sma200"] else None,
                 "last_tick": journal.server_to_utc(tick.time).isoformat(timespec="seconds") if tick is not None else None,
                 "atr": r.get("atr"), "adx": r.get("adx"), "adx_min": config.ADX_MIN, "strong": strong,
-                "plan": self._entry_plan(symbol, r, uptrend, strong), "signal": self._live_signal(symbol, price),
+                "side": side, "sides": list(sides), "trend_ok": trend_ok, "broke": broke, "at_extreme": at_extreme,
+                "level": level, "extreme": extreme, "y_low": y_low, "day_low": day_low, "downtrend": downtrend,
+                "plan": self._entry_plan(symbol, r, side, trend_ok, strong), "signal": self._live_signal(symbol, price),
             })
         return out
 
-    def _entry_plan(self, symbol: str, r: dict, uptrend, strong) -> dict:
-        """The pending order (Buy Stop) the owner could place by hand to catch today's breakout."""
-        atr, y_high, price = r.get("atr"), r["yesterday_high"], r["price"]
-        if not uptrend:
+    def _entry_plan(self, symbol: str, r: dict, side, trend_ok, strong) -> dict:
+        """The pending order (a Buy Stop, or a Sell Stop on the sell side) the owner could place by hand to catch today's breakout."""
+        sell = side == "sell"
+        atr, price = r.get("atr"), r["price"]
+        level = r.get("yesterday_low") if sell else r["yesterday_high"]
+        if side is None:
+            return {"ok": False, "reason": "ยังไม่มีค่า SMA200 จึงยังเลือกฝั่งซื้อหรือขายไม่ได้"}
+        if not trend_ok:
+            if sell:
+                return {"ok": False, "reason": "ราคาปิดเมื่อวานไม่ได้อยู่ใต้ SMA200 ฝั่งขายเข้าเฉพาะขาลง จึงยังไม่ควรตั้งคำสั่งรอ"}
             return {"ok": False, "reason": "ราคาปิดเมื่อวานอยู่ใต้ SMA200 ระบบซื้อเฉพาะขาขึ้น จึงยังไม่ควรตั้งคำสั่งรอ"}
         if not strong:
             adx = "-" if r.get("adx") is None else f"{r['adx']:.1f}"
             return {"ok": False, "reason": f"ADX รายวัน {adx} ต่ำกว่า {config.ADX_MIN:g} แนวโน้มยังไม่แรงพอ"}
-        if not atr:
+        if not atr or level is None:
             return {"ok": False, "reason": "ยังไม่มีค่า ATR สำหรับคำนวณ S/L"}
         if ea_bridge.halt_state().get("halted"):
             return {"ok": False, "reason": "ปุ่มหยุดฉุกเฉินเปิดอยู่ ไม่ควรเปิดไม้ใหม่"}
-        if price >= y_high:
+        if sell and price <= level:
+            return {"ok": False, "reason": "ราคาผ่าน Low เมื่อวานไปแล้ว คำสั่งรอใช้ไม่ได้แล้ว ให้รอสัญญาณของบอท"}
+        if not sell and price >= level:
             return {"ok": False, "reason": "ราคาผ่าน High เมื่อวานไปแล้ว คำสั่งรอใช้ไม่ได้แล้ว ให้รอสัญญาณของบอท"}
         digits = int(r.get("digits") or 2)
-        entry = round(y_high + 0.02 * atr, digits)                # a little above the level, not on it
-        stop = round(entry - config.STOP_ATR_MULT * atr, digits)
+        if sell:
+            entry = round(level - 0.02 * atr, digits)             # a little below the level, not on it
+            stop = round(entry + config.STOP_ATR_MULT * atr, digits)
+        else:
+            entry = round(level + 0.02 * atr, digits)             # a little above the level, not on it
+            stop = round(entry - config.STOP_ATR_MULT * atr, digits)
         key = (symbol, entry, stop)
         cached = self.plan_cache.get(key)
         if cached is None or time.monotonic() - cached[0] > 60:
@@ -309,7 +335,7 @@ class Hub:
             cached = (time.monotonic(), ea_bridge.compute_lots(symbol, entry, stop))
             self.plan_cache[key] = cached
         sizing = cached[1] or {}
-        return {"ok": True, "type": "Buy Stop", "entry": entry, "stop": stop, "lots": sizing.get("lots"),
+        return {"ok": True, "type": "Sell Stop" if sell else "Buy Stop", "side": side, "entry": entry, "stop": stop, "lots": sizing.get("lots"),
                 "risk_money": sizing.get("risk_money"), "currency": sizing.get("currency"), "risk_pct": config.EA_RISK_PCT,
                 "gold_filter": filters.applies_to(symbol)}
 
@@ -321,7 +347,7 @@ class Hub:
         if not rec or rec.get("status") not in special_watch.TRACKING or "entry" not in rec:
             return None
         entry, stop = float(rec["entry"]), float(rec.get("initial_stop") or rec["stop"])
-        risk = float(rec.get("risk") or (entry - stop))
+        risk = float(rec.get("risk") or abs(entry - stop))
         at = journal._iso_utc(rec.get("triggered_at"))
         age = (datetime.now(UTC) - datetime.fromisoformat(at)).total_seconds() if at else None
         tag = f"trendjoin {rec.get('date')}"
@@ -337,7 +363,7 @@ class Hub:
         elif price is not None and risk > 0 and abs(price - entry) > CONFIRM_MAX_DRIFT_R * risk:
             note = f"ราคาห่างจากจุดเข้าเกิน {CONFIRM_MAX_DRIFT_R:g}R แล้ว ไม่ควรไล่ราคา"
         return {"no": rec.get("no"), "entry": entry, "stop": stop, "risk": risk, "at": at, "age_s": age, "sent": sent,
-                "can": note is None, "note": note, "status": rec.get("status")}
+                "can": note is None, "note": note, "status": rec.get("status"), "side": special_watch.side_of(rec)}
 
     def confirm(self, symbol: str) -> dict:
         """The web page's confirm button: the same request the Telegram button writes, once per signal."""
@@ -605,6 +631,7 @@ def _settings() -> dict:
         "watchlist": list(c.SPECIAL_WATCHLIST), "watch_enabled": bool(c.SPECIAL_ENABLED and c.SPECIAL_WATCH_ENABLED),
         "watch_every_min": c.SPECIAL_WATCH_INTERVAL_MIN, "source": c.SPECIAL_DATA_SOURCE,
         "stop_atr": c.STOP_ATR_MULT, "partial_r": c.PARTIAL_R, "trail_atr": c.TRAIL_ATR_MULT, "adx_min": c.ADX_MIN, "max_hold_days": c.MAX_HOLD_DAYS,
+        "sides": c.TREND_SIDES,
         "stale_min": c.STALE_QUOTE_MIN, "filter_symbols": list(c.TIME_FILTER_SYMBOLS),
         "session_utc": [c.SESSION_UTC_START, c.SESSION_UTC_END], "friday_cutoff_utc": c.FRIDAY_CUTOFF_UTC,
         "news_blackout_min": c.NEWS_BLACKOUT_MIN, "daytrade_enabled": c.DAYTRADE_ENABLED,

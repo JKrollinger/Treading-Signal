@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.send:
         from premarket_scanner import telegram_notify as tg
-        print("Telegram:", "sent" if tg.send_message(message) else "not sent")
+        print("Telegram:", "sent" if tg.send_message(message, admin_only=True) else "not sent")
     return 0
 
 

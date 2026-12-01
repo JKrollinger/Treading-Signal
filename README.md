@@ -199,12 +199,19 @@ and the realised profit. The bot never places, modifies or closes orders.
 
 The bot itself never sends orders. Instead, with `EA_BRIDGE_ENABLED=true`, the owner's
 copy of every new Scanner C signal (for symbols quoted through MT5) carries two buttons:
-**✅ ยืนยันเข้าเทรด (ส่งให้ EA)** and **❌ ข้าม**. Pressing confirm appends an order request
+**✅ ยืนยันเข้าเทรด (ภายใน 30 นาที)** and **❌ ข้าม**. Pressing confirm appends an order request
 to `<MT5 Common data>\Files\signalbot\orders.csv` (`id, created_utc, symbol, side, lots,
-sl, tp, entry_ref, comment`): BUY, lot size computed so that the distance to the stop
-risks `EA_RISK_PCT` of the balance (tick value from the broker), S/L = the signal's initial
-stop, T/P = entry + `EA_TP_R` x risk. The reply shows the request and whether the EA is
-alive (`heartbeat.txt`). Only the owner's Telegram user can press the buttons; the bot
+sl, tp, entry_ref, comment`): BUY or SELL as the signal says, lot size computed so that the
+distance to the stop risks `EA_RISK_PCT` of the balance (the broker's own loss calculation),
+S/L = the signal's stop, T/P = `EA_TP_R` x the risk beyond the entry. A signal whose trailing
+stop has already crossed its entry is refused: a size worked out from that distance would be
+far too large. A button works only for its own signal (the button of an older alert is refused)
+and only `CONFIRM_MAX_AGE_MIN` (30) minutes after it: later the price may be far from the planned
+entry, and a lot sized from that entry would risk more than `EA_RISK_PCT`. A button also stops once
+the price an order would get (the ask for a buy, the bid for a sell) is more than
+`CONFIRM_MAX_DRIFT_R` (0.5) of the signal's first risk from its entry, either way. The dashboard's
+confirm button keeps both limits.
+The reply shows the request and whether the EA is alive (`heartbeat.txt`). Only the owner's Telegram user can press the buttons; the bot
 persists the update offset so a restart never replays old presses.
 
 Telegram commands (owner only): `/status` (account section), `/report` (today's full
@@ -225,6 +232,14 @@ lots, message`) which the bot reports to Telegram within seconds. **The order-se
 line is deliberately left out**: look for `>>> ADD ORDER CODE HERE <<<` in
 `HandleRequest()` and add it yourself (CTrade::Buy in the MQL5 reference). Until then,
 and while `InpDryRun = true`, the EA only validates and reports `DRYRUN`.
+
+A SELL request (written when `TREND_SIDES` is `short` or `both`, see "Both sides" below) is
+validated the same way, upside down: the stop at least the broker's minimum distance above the
+ask, the target below it. A request whose stop is on the wrong side of its entry is rejected,
+BUY or SELL. The SELL order line is left out as well: look for
+`>>> ADD SELL ORDER CODE HERE <<<` (CTrade::Sell in the MQL5 reference). Until you add it the
+EA answers a sell request `DRYRUN` in dry-run mode and `REJECTED` otherwise, and the request can
+never run on to the BUY line.
 
 Install the EA: MetaEditor (IDE button in MT5) > File > Open the .mq5 > Compile (F7) >
 drag it from Navigator > Expert Advisors onto any chart > tick "Allow Algo Trading" > press
@@ -523,6 +538,54 @@ Signals are followed across days; one new signal per symbol per US trading day a
 while that symbol is still open. State: `data/special_watch_state.json`; records touched
 today: `output/special_signals_<date>.json`. GBP/USD is no longer in the default list
 because it lost money under every rule variant tested.
+
+### Both sides (`TREND_SIDES`)
+
+The rules above only buy. `TREND_SIDES=short` or `both` switches on the same rules upside down:
+
+| | Buy (`long`) | Sell (`short`) |
+| --- | --- | --- |
+| Trend | yesterday's close above the 200-day average | yesterday's close below it |
+| Strength | daily ADX at or above `ADX_MIN` | the same |
+| Entry | price above yesterday's high, at the high of the day | price below yesterday's low, at the low of the day |
+| Stop | `STOP_ATR_MULT` x ATR below the entry | the same distance above it |
+| Half off | `PARTIAL_R` R above the entry | the same distance below it |
+| Trail | `TRAIL_ATR_MULT` x ATR below the highest price, only raised | the same above the lowest price, only lowered |
+| Weakened | price back below yesterday's high before the partial | price back above yesterday's low |
+
+With `both` the 200-day average picks the one side that may signal each day. A signal is followed
+on its own side when the trend turns, and there is still one new signal per symbol per day and
+none while one is followed. The time and news filter applies to both sides. Everything downstream
+takes the side from the signal: the alerts (🔴 SELL, the stop above the entry), the confirm
+button and the request for the EA, the risk gate (a sell is priced at the bid and its margin is
+asked for as a sell), the dashboard (conditions, a Sell Stop as the pending-order plan, the
+"why no signal" log), the journal and the chart indicator. `/test` stays a minimum-lot BUY.
+Sell-side alerts go to the owner only: the groups in `TELEGRAM_EXTRA_CHAT_IDS` keep getting the buy
+side, and their daily status note keeps speaking of the buy side, until `GROUP_SELL_ALERTS=true`.
+
+To send the groups entry signals and nothing else (no exits, no stop moves, no account or EA
+messages, no daily note): `GROUP_ALERTS=new`, `GROUP_SELL_ALERTS=true` when the sell side is on,
+`GROUP_STATUS_ENABLED=false`, `PORTFOLIO_TO_GROUP=false`, `EA_RESULTS_TO_GROUP=false`,
+`DAYTRADE_TO_GROUP=false`, and `GROUP_REPORT_SECTIONS` left empty.
+
+The default is `long`, and the reason is the evidence. `backtest_gold_short.py` ran 120 sell rule
+sets on ten years of hourly gold, ranked them on the entries before 2022 and tested them on the
+rest: 3 were positive in the first part, 1 in both parts, none by +0.10R in both. The mirror that
+`TREND_SIDES` switches on (200-day average, ADX >= 20, break of yesterday's low, 2 ATR trail)
+made 51 trades in ten years, 51% winners, -0.08R a trade: 29 trades at -0.20R before 2022 and 22
+at +0.08R since (by year: 2018 +1.7R, 2020 -1.0R, 2021 -6.5R, 2022 +1.4R, 2023 -1.0R, 2026
++1.4R). After 2022, 85% of all the sell rule sets were positive against 17% before: on this side
+too the period decides more than the rule. So a sell signal is a rule that can be followed and
+measured on a demo account, not one the backtest speaks for.
+
+`check_trend_sides.py` checks the two sides: with `TREND_SIDES=long` the code must do exactly
+what it did before there were two sides (the last buy-only commit is run next to the new code on
+about ten thousand random checks: the same alerts, records and reasons); the sell side must be
+the buy side upside down (every random market is run as it is and reflected, with all prices in
+sixty-fourths so that the reflection is exact, and many prices put exactly on a level); one sell
+is followed to its exit by hand; and the confirm button and the risk gate run on a stand-in
+terminal. After editing an EA file, copy it to MT5's `MQL5\Experts` (the indicator to
+`MQL5\Indicators`) and compile it there.
 
 Time and news filter (gold only by default, `TIME_FILTER_SYMBOLS`): a new gold signal is
 only accepted between `SESSION_UTC_START` and `SESSION_UTC_END` (07:00-20:00 UTC, the
@@ -828,6 +891,8 @@ overwrites that day's file.
 | `RISK_BUDGET_CHECK`, `RISK_MAX_OPEN`, `RISK_LOSS_STREAK`, `RISK_COOLDOWN_MIN` | `true`, `3`, `3`, `60` | Risk gate, per request: refuse it when its stop plus the open positions' stops would take the day past `RISK_DAILY_LOSS_PCT`; refuse it while this many positions are open; after this many losses in a row, wait this many minutes from the last one. 0 turns a number off. |
 | `EA_TP_R` | `1.0` | Take-profit written to the request, in R (0 = none; the bot still trails). |
 | `EA_REQUEST_MAX_AGE_MIN` | `15` | Informational; the EA's `InpMaxAgeMinutes` enforces it. |
+| `CONFIRM_MAX_AGE_MIN` | `30` | The confirm buttons (Telegram and the dashboard) work this many minutes after their signal, at least 1. A button also works only for its own signal. |
+| `CONFIRM_MAX_DRIFT_R` | `0.5` | ... and only while the price an order would get (ask for a buy, bid for a sell) is within this many R of the signal's first risk from its entry. Above 0. |
 | `TELEGRAM_COMMANDS_ENABLED` | `true` | Long-poll Telegram for button presses and /commands. |
 | `SPECIAL_WATCHLIST` | `FX:EURUSD,FX:GBPUSD,FX:USDJPY,FX_IDC:USDTHB,OANDA:XAUUSD,BITSTAMP:BTCUSD` | Symbols for Scanner C, in the style of the chosen source. |
 | `TV_WEBHOOK_ENABLED` | `true` | Start the TradingView webhook receiver with the scheduler. |
@@ -842,6 +907,8 @@ overwrites that day's file.
 | `STOP_ATR_MULT` | `1.0` | Initial stop = entry - this x ATR. |
 | `PARTIAL_R` | `1.0` | Take half the position at this many R. |
 | `TRAIL_ATR_MULT` | `2.0` | Trailing stop distance below the highest price, in ATR. |
+| `TREND_SIDES` | `long` | Which side may signal: `long` (buy in an uptrend), `short` (sell in a downtrend, the same rules upside down) or `both` (the 200-day average picks the side). See "Both sides": on ten years of gold the sell side averaged -0.08R a trade. |
+| `GROUP_SELL_ALERTS` | `false` | `true` = sell-side alerts also reach the groups (the kinds in `GROUP_ALERTS`). Off, a sell signal and its follow-ups go to the owner only. |
 | `ADX_MIN` | `20` | A new signal needs yesterday's daily ADX(14) at or above this (0 = off). With the 2 ATR trail it won 64% against 52% on 10 years of gold (`backtest_gold.py --source mt5 --days 3650`). |
 | `MAX_HOLD_DAYS` | `10` | Close what is left after this many trading days. |
 | `TRAIL_NOTIFY_ATR` | `0.5` | Alert when the trailing stop rises by this many ATR. |
@@ -930,6 +997,7 @@ premarket_scanner/paper.py        paper mode: rule files followed forward on clo
 paper_once.py                     one paper pass by hand, or --status for the saved record
 check_paper.py                    checks paper mode on a stand-in terminal against the rule lab, bar by bar
 check_paper_mt5.py                the same question put to the real terminal (MT5 open; reads bars only)
+check_trend_sides.py              checks TREND_SIDES: buy-only unchanged against the last buy-only commit, the sell side as its mirror
 mt5_ea/SignalBotBridge.mq5        Expert Advisor skeleton that reads requests and writes results (no order line)
 premarket_scanner/filters.py      session / Friday / news filters shared by live watch and backtest
 premarket_scanner/backtest.py     backtest engine and reports

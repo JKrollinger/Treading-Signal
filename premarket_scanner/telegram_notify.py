@@ -436,22 +436,40 @@ def _signal_text(it, rec: dict | None, thai: bool, hold: dict | None = None) -> 
         when = datetime.fromisoformat(rec["triggered_at"]).astimezone(BKK if thai else ET)
         when_txt = when.strftime("%d/%m %H:%M") if thai else when.strftime("%m-%d %H:%M")
         result_r = rec.get("result_r") or 0
-        buy, out = trade_fmt.BUY_BADGE, trade_fmt.EXIT
-        plan = trade_fmt.plan(rec["entry"], rec["stop"], partial, fp, thai=thai)
+        from . import special_watch
+
+        side = special_watch.side_of(rec)
+        buy, out = trade_fmt.badge(side), trade_fmt.EXIT       # the badge of the record's own side
+        plan = trade_fmt.plan(rec["entry"], rec["stop"], partial, fp, side=side, thai=thai)
+        crossed = "กลับขึ้นเหนือจุดต่ำสุดเมื่อวาน" if side == "sell" else "หลุดจุดสูงสุดเมื่อวาน"
         if thai:
             return {
                 "active": f"{buy} ถืออยู่ | {plan} | ตั้งแต่ {when_txt}",
                 "partial": f"{buy} ปิดครึ่งแล้ว ถือที่เหลือ | {plan} | ตั้งแต่ {when_txt}",
-                "weakened": f"{buy} อ่อนลง (หลุดจุดสูงสุดเมื่อวาน) | {plan} | ตั้งแต่ {when_txt}",
+                "weakened": f"{buy} อ่อนลง ({crossed}) | {plan} | ตั้งแต่ {when_txt}",
                 "stopped": f"{out} ออกที่ตัดขาดทุนแล้ว ผล {result_r:+.2f}R (สัญญาณ {when_txt})",
                 "expired": f"{out} ออกครบกำหนดแล้ว ผล {result_r:+.2f}R (สัญญาณ {when_txt})",
             }.get(rec["status"], rec["status"])
         return f"{buy} {rec['status'].upper()} | {plan} | since {when_txt} ET"
+    side = getattr(it, "side", None) or {"long": "buy", "short": "sell"}.get(config.TREND_SIDES)
     if it.signal:
         if it.plan:
-            plan = trade_fmt.plan(it.plan.entry, it.plan.stop, it.plan.target, fp, thai=thai)
-            return f"ผ่าน {trade_fmt.BUY_BADGE} | {plan}" if thai else f"YES {trade_fmt.BUY_BADGE} | {plan}"
+            plan = trade_fmt.plan(it.plan.entry, it.plan.stop, it.plan.target, fp, side=it.plan.side, thai=thai)
+            return f"ผ่าน {trade_fmt.badge(it.plan.side)} | {plan}" if thai else f"YES {trade_fmt.badge(it.plan.side)} | {plan}"
         return "ผ่าน" if thai else "YES"
+    if side is None:
+        return "ยังไม่ผ่าน (ยังไม่มีเส้นเฉลี่ย 200 วันให้เลือกฝั่ง)" if thai else "no (no 200-day average to pick a side)"
+    if side == "sell":
+        if thai:
+            why = []
+            if it.below_yesterday_low is False:
+                why.append(f"สูงกว่าจุดต่ำสุดเมื่อวาน {special_fmt(it.yesterday_low, cur)}")
+            if it.at_low_of_day is False:
+                why.append("ไม่ใช่จุดต่ำสุดของวัน")
+            if it.downtrend is False:
+                why.append("แนวโน้มระยะยาวไม่ใช่ขาลง")
+            return "ยังไม่ผ่านฝั่งขาย" + (f" ({', '.join(why)})" if why else "")
+        return f"no sell (y-low {special_fmt(it.yesterday_low, cur)}, LOD {special_fmt(it.day_low, cur)})"
     if thai:
         why = []
         if it.above_yesterday_high is False:
@@ -600,10 +618,10 @@ def group_alert_kinds() -> set[str]:
     return {s.strip().lower() for s in config.GROUP_ALERTS.split(",") if s.strip()}
 
 
-def send_alert(text: str, kind: str, owner: bool = True, reply_markup: dict | None = None) -> bool:
-    """Send one trade alert. ``kind`` is new / exit / trail / weakened / held."""
+def send_alert(text: str, kind: str, owner: bool = True, reply_markup: dict | None = None, groups: bool = True) -> bool:
+    """Send one trade alert. ``kind`` is new / exit / trail / weakened / held. ``groups=False`` keeps it to the owner."""
     ok = send_message(text, admin_only=True, reply_markup=reply_markup) if owner else True
-    if kind in group_alert_kinds() and extra_chat_ids():
+    if groups and kind in group_alert_kinds() and extra_chat_ids():
         sent = send_message(text, extras_only=True)
         if sent and kind == "new":
             from . import group_status   # local import: group_status imports this module

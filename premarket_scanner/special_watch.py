@@ -1,7 +1,7 @@
 """Scanner C watch mode with the v2-trail exit.
 
 Checks the special watchlist (currency pairs, gold, bitcoin) every few minutes. When a
-symbol newly satisfies the Trend-join Long rules it sends an alert with a trade plan and
+symbol newly satisfies the Trend-join rules it sends an alert with a trade plan and
 then follows that signal, across days, with the exit that won the backtest comparison:
 
 * initial stop = entry - STOP_ATR_MULT x ATR
@@ -11,6 +11,11 @@ then follows that signal, across days, with the exit that won the backtest compa
 * price at or below the current stop -> "stopped" alert with the combined result
 * MAX_HOLD_DAYS trading days after entry -> "expired" alert (close at market)
 * price back below yesterday's high while still before the partial -> "weakened", once
+
+A sell signal (TREND_SIDES=short or both) is the same plan upside down: the stop above the
+entry, half off 1R below it, the rest trailing above the lowest price since entry and only ever
+lowered, "weakened" when the price comes back above yesterday's low. A record carries its
+``side``; a record without one is a buy.
 
 One new signal per symbol per US trading day, and none while that symbol is still being
 followed. State lives in data/special_watch_state.json; a copy of the records touched
@@ -26,7 +31,7 @@ from zoneinfo import ZoneInfo
 
 from . import config, decision_log, filters, special, trade_fmt
 from .special import SpecialItem, fmt_price
-from .trade_fmt import BUY_BADGE, DOWN, EXIT
+from .trade_fmt import EXIT
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +39,35 @@ ET = ZoneInfo(config.MARKET_TZ)
 BKK = ZoneInfo("Asia/Bangkok")
 DISCLAIMER_TH = "ข้อมูลอัตโนมัติเพื่อประกอบการตัดสินใจ ไม่ใช่คำแนะนำการลงทุน"
 TRACKING = ("active", "weakened", "partial")
+
+
+def side_of(rec: dict) -> str:
+    """"buy" or "sell". Records written before there were two sides have no side: they are buys."""
+    return "sell" if trade_fmt.is_sell(rec.get("side") or "buy") else "buy"
+
+
+def _dir(rec: dict) -> float:
+    """+1 for a buy, -1 for a sell: profit = direction x (price - entry)."""
+    return -1.0 if side_of(rec) == "sell" else 1.0
+
+
+def best_price(rec: dict) -> float:
+    """The most favourable price since entry: the highest for a buy, the lowest for a sell."""
+    return float(rec["lowest"] if side_of(rec) == "sell" else rec["highest"])
+
+
+def signal_age_s(rec: dict, now: datetime | None = None) -> float | None:
+    """Seconds since the signal was issued; None when the record has no readable time. A time without a zone is New York's."""
+    at = rec.get("triggered_at")
+    if not at:
+        return None
+    try:
+        when = datetime.fromisoformat(str(at))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=ET)
+    return ((now or datetime.now(timezone.utc)) - when).total_seconds()
 
 
 def state_file() -> Path:
@@ -46,8 +80,8 @@ def day_file(day: date) -> Path:
 
 def _upgrade_record(rec: dict) -> dict:
     """Bring a record written by the earlier fixed-target watcher up to the v2-trail shape."""
-    if "entry" not in rec or all(k in rec for k in ("initial_stop", "highest", "expires_on", "risk", "atr")):
-        return rec
+    if "entry" not in rec or (all(k in rec for k in ("initial_stop", "expires_on", "risk", "atr")) and ("highest" in rec or "lowest" in rec)):
+        return rec                                   # nothing to follow, or already in today's shape (a sell keeps "lowest")
     entry = float(rec.get("entry") or 0.0)
     stop = float(rec.get("stop") or 0.0)
     risk = max(entry - stop, 1e-9)
@@ -140,7 +174,7 @@ def record_result(rec: dict, state_path: Path | None = None) -> None:
     """Append a finished signal to data/signal_results.jsonl (feeds the WIN/LOSS tally)."""
     row = {k: rec.get(k) for k in ("no", "symbol", "date", "triggered_at", "entry", "initial_stop", "stop",
                                    "partial_level", "partial_taken", "status", "exit_price", "result_r", "closed_at")}
-    row["side"] = "buy"
+    row["side"] = side_of(rec)
     path = _aux_path(state_path, "signal_results.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
@@ -194,7 +228,7 @@ def chart_rows(state: dict[str, dict], now: datetime, results_path: Path | None 
         rows.append({
             "no": rec.get("no") or "",
             "symbol": rec["symbol"],
-            "side": "BUY",
+            "side": side_of(rec).upper(),
             "status": rec.get("status") or "",
             "entry_time": _epoch(rec["triggered_at"]),
             "entry": _num_txt(rec.get("entry")),
@@ -284,36 +318,41 @@ def fmt_score(sb: dict, thai: bool) -> str:
 
 def compact_new(rec: dict, thai: bool) -> str:
     expires = date.fromisoformat(rec["expires_on"]).strftime("%d/%m")
+    side = side_of(rec)
+    badge, tp, sl = trade_fmt.badge(side), trade_fmt.tp_arrow(side), trade_fmt.stop_arrow(side)
     if thai:
         return "\n".join([
-            f"🔔 {_tag(rec)} {BUY_BADGE} | {rec['name']}",
+            f"🔔 {_tag(rec)} {badge} | {rec['name']}",
             f"{trade_fmt.ENTRY} เข้า {_px(rec['entry'])}",
-            f"{trade_fmt.UP} TP1 {_px(rec['partial_level'])} (+{rec['partial_r']:g}R ปิดครึ่ง)",
-            f"{DOWN} SL {_px(rec['initial_stop'])} (-1R)",
+            f"{tp} TP1 {_px(rec['partial_level'])} (+{rec['partial_r']:g}R ปิดครึ่ง)",
+            f"{sl} SL {_px(rec['initial_stop'])} (-1R)",
             f"ที่เหลือเลื่อน SL ตามราคา | ปิดไม่เกิน {expires}",
             "ข้อมูลอัตโนมัติ ไม่ใช่คำแนะนำการลงทุน",
         ])
     return "\n".join([
-        f"🔔 {_tag(rec)} {BUY_BADGE} | {rec['name']}",
+        f"🔔 {_tag(rec)} {badge} | {rec['name']}",
         f"{trade_fmt.ENTRY} entry {_px(rec['entry'])}",
-        f"{trade_fmt.UP} TP1 {_px(rec['partial_level'])} (+{rec['partial_r']:g}R, half off)",
-        f"{DOWN} SL {_px(rec['initial_stop'])} (-1R)",
+        f"{tp} TP1 {_px(rec['partial_level'])} (+{rec['partial_r']:g}R, half off)",
+        f"{sl} SL {_px(rec['initial_stop'])} (-1R)",
         f"rest trails the price | close by {rec['expires_on']}",
     ])
 
 
 def compact_partial(rec: dict, price: float, thai: bool) -> str:
+    sl = trade_fmt.stop_arrow(side_of(rec))
     if thai:
         return (f"✅ {_tag(rec)} TP1 +{rec['partial_r']:g}R | ปิดครึ่งที่ {_px(price)} "
-                f"ที่เหลือถือต่อ {DOWN} SL {_px(rec['stop'])}")
-    return f"✅ {_tag(rec)} TP1 +{rec['partial_r']:g}R | half closed at {_px(price)}, rest runs, {DOWN} SL {_px(rec['stop'])}"
+                f"ที่เหลือถือต่อ {sl} SL {_px(rec['stop'])}")
+    return f"✅ {_tag(rec)} TP1 +{rec['partial_r']:g}R | half closed at {_px(price)}, rest runs, {sl} SL {_px(rec['stop'])}"
 
 
 def compact_trail(rec: dict, thai: bool) -> str:
-    locked = (rec["stop"] - rec["entry"]) / rec["risk"]
+    sell = side_of(rec) == "sell"
+    locked = _dir(rec) * (rec["stop"] - rec["entry"]) / rec["risk"]
+    icon, sl = "🔽" if sell else "🔼", trade_fmt.stop_arrow(side_of(rec))
     if thai:
-        return f"🔼 {_tag(rec)} เลื่อน {DOWN} SL → {_px(rec['stop'])} ({'ล็อกกำไร' if locked > 0 else 'ความเสี่ยงเหลือ'} {locked:+.2f}R)"
-    return f"🔼 {_tag(rec)} {DOWN} SL raised to {_px(rec['stop'])} ({locked:+.2f}R)"
+        return f"{icon} {_tag(rec)} เลื่อน {sl} SL → {_px(rec['stop'])} ({'ล็อกกำไร' if locked > 0 else 'ความเสี่ยงเหลือ'} {locked:+.2f}R)"
+    return f"{icon} {_tag(rec)} {sl} SL {'lowered' if sell else 'raised'} to {_px(rec['stop'])} ({locked:+.2f}R)"
 
 
 def compact_result(rec: dict, exit_price: float, how: str, thai: bool, score: str = "") -> str:
@@ -325,7 +364,7 @@ def compact_result(rec: dict, exit_price: float, how: str, thai: bool, score: st
     end = datetime.fromisoformat(rec["closed_at"]) if rec.get("closed_at") else start
     held_days = max(0, (end - start).days)
     held = (f"{held_days} วัน" if held_days else "ไม่ถึงวัน") if thai else (f"{held_days}d" if held_days else "<1d")
-    lines = [f"{icon} {_tag(rec)} {BUY_BADGE} {word} {r:+.2f}R"]
+    lines = [f"{icon} {_tag(rec)} {trade_fmt.badge(side_of(rec))} {word} {r:+.2f}R"]
     if thai:
         lines.append(f"{EXIT} ออก {_px(exit_price)} ({how}) | เข้า {_px(rec['entry'])} | ถือ {held}")
     else:
@@ -336,10 +375,12 @@ def compact_result(rec: dict, exit_price: float, how: str, thai: bool, score: st
 
 
 def compact_weakened(rec: dict, price: float, thai: bool) -> str:
+    sell = side_of(rec) == "sell"
+    sl = trade_fmt.stop_arrow(side_of(rec))
     if thai:
-        return (f"⚠️ {_tag(rec)} ราคา {_px(price)} หลุดจุดทะลุ {_px(rec['breakout_level'])} สัญญาณอ่อนลง "
-                f"| {DOWN} SL ยัง {_px(rec['stop'])}")
-    return f"⚠️ {_tag(rec)} {_px(price)} back below {_px(rec['breakout_level'])}, weaker | {DOWN} SL {_px(rec['stop'])}"
+        return (f"⚠️ {_tag(rec)} ราคา {_px(price)} {'กลับขึ้นเหนือจุดที่หลุด' if sell else 'หลุดจุดทะลุ'} {_px(rec['breakout_level'])} สัญญาณอ่อนลง "
+                f"| {sl} SL ยัง {_px(rec['stop'])}")
+    return f"⚠️ {_tag(rec)} {_px(price)} back {'above' if sell else 'below'} {_px(rec['breakout_level'])}, weaker | {sl} SL {_px(rec['stop'])}"
 
 
 # Formatting -----------------------------------------------------------------------
@@ -356,10 +397,12 @@ def _when(iso_or_dt, thai: bool, with_date: bool = False) -> str:
 def _record(it: SpecialItem, now: datetime) -> dict:
     p = it.plan
     assert p is not None
-    risk = p.entry - p.stop
-    return {
+    sell = p.side == "sell"
+    risk = p.stop - p.entry if sell else p.entry - p.stop
+    rec = {
         "symbol": it.symbol,
         "name": it.name,
+        "side": "sell" if sell else "buy",
         "currency": it.currency,
         "date": now.date().isoformat(),
         "triggered_at": now.isoformat(timespec="seconds"),
@@ -373,7 +416,7 @@ def _record(it: SpecialItem, now: datetime) -> dict:
         "partial_price": None,
         "partial_at": None,
         "trail_atr_mult": p.trail_atr_mult,
-        "highest": p.entry,
+        "lowest" if sell else "highest": p.entry,
         "atr": p.atr,
         "risk": risk,
         "risk_pct": p.risk_pct,
@@ -388,12 +431,13 @@ def _record(it: SpecialItem, now: datetime) -> dict:
         "closed_at": None,
         "result_r": None,
     }
+    return rec
 
 
 def combined_r(rec: dict, exit_price: float) -> float:
     """Result in R: half at the partial level (if taken) plus half (or all) at ``exit_price``."""
     risk = rec["risk"]
-    rest = (exit_price - rec["entry"]) / risk
+    rest = _dir(rec) * (exit_price - rec["entry"]) / risk
     if rec.get("partial_taken"):
         return 0.5 * rec["partial_r"] + 0.5 * rest
     return rest
@@ -405,28 +449,35 @@ def fmt_new(rec: dict, thai: bool) -> str:
     c = rec.get("currency", "")
     fp = lambda v: fmt_price(v, c)  # noqa: E731
     trail_dist = rec["trail_atr_mult"] * rec["atr"]
+    side = side_of(rec)
+    sell, badge = side == "sell", trade_fmt.badge(side)
+    away = "+" if sell else "-"                    # the stop sits above the entry of a sell
     if thai:
         expires = date.fromisoformat(rec["expires_on"]).strftime("%d/%m")
+        why = (f"เหตุผล: หลุดจุดต่ำสุดเมื่อวาน {fp(rec['breakout_level'])} ที่จุดต่ำสุดของวัน แนวโน้มระยะยาวขาลง" if sell else
+               f"เหตุผล: ทะลุจุดสูงสุดเมื่อวาน {fp(rec['breakout_level'])} ที่จุดสูงสุดของวัน แนวโน้มระยะยาวขาขึ้น")
         return "\n".join([
-            f"🔔 สัญญาณใหม่ {BUY_BADGE}: {rec['name']} ({rec['symbol']}) {_when(rec['triggered_at'], True)}",
-            trade_fmt.plan(rec["entry"], rec["initial_stop"], rec["partial_level"], fp, thai=True,
-                           stop_note=f" (-{rec['risk_pct']:.2f}%)", tp_note=f" (+{rec['partial_r']:g}R ปิดครึ่ง)"),
+            f"🔔 สัญญาณใหม่ {badge}: {rec['name']} ({rec['symbol']}) {_when(rec['triggered_at'], True)}",
+            trade_fmt.plan(rec["entry"], rec["initial_stop"], rec["partial_level"], fp, side=side, thai=True,
+                           stop_note=f" ({away}{rec['risk_pct']:.2f}%)", tp_note=f" (+{rec['partial_r']:g}R ปิดครึ่ง)"),
             f"ที่เหลือเลื่อนตัดขาดทุนตามราคา (ห่าง {rec['trail_atr_mult']:g} ATR ≈ {fp(trail_dist)}) "
             f"ถือไม่เกิน {rec['max_hold_days']} วันทำการ (ถึง {expires})",
-            f"เหตุผล: ทะลุจุดสูงสุดเมื่อวาน {fp(rec['breakout_level'])} ที่จุดสูงสุดของวัน แนวโน้มระยะยาวขาขึ้น",
+            why,
             DISCLAIMER_TH,
         ])
     return "\n".join([
-        f"NEW {BUY_BADGE} Trend-join Long signal: {rec['name']} ({rec['symbol']})",
+        f"NEW {badge} Trend-join {'Short' if sell else 'Long'} signal: {rec['name']} ({rec['symbol']})",
         f"Time {_when(rec['triggered_at'], False)}",
-        trade_fmt.plan(rec["entry"], rec["initial_stop"], rec["partial_level"], fp, thai=False,
-                       stop_note=f" (-{rec['risk_pct']:.2f}%, {config.STOP_ATR_MULT:g} x ATR{config.ATR_PERIOD})",
+        trade_fmt.plan(rec["entry"], rec["initial_stop"], rec["partial_level"], fp, side=side, thai=False,
+                       stop_note=f" ({away}{rec['risk_pct']:.2f}%, {config.STOP_ATR_MULT:g} x ATR{config.ATR_PERIOD})",
                        tp_note=f" (+{rec['partial_r']:g}R, half off)"),
         f"Plan: half off at {fp(rec['partial_level'])} (+{rec['partial_r']:g}R), rest trails "
-        f"{rec['trail_atr_mult']:g} x ATR (~{fp(trail_dist)}) below the highest price, max {rec['max_hold_days']} "
+        f"{rec['trail_atr_mult']:g} x ATR (~{fp(trail_dist)}) {'above the lowest' if sell else 'below the highest'} price, max {rec['max_hold_days']} "
         f"trading days (until {rec['expires_on']})",
-        f"Why: above yesterday's high {fp(rec['breakout_level'])}, at the high of day, "
-        f"y-close {fp(rec.get('yesterday_close'))} > SMA200 {fp(rec.get('sma200'))}",
+        (f"Why: below yesterday's low {fp(rec['breakout_level'])}, at the low of day, "
+         f"y-close {fp(rec.get('yesterday_close'))} < SMA200 {fp(rec.get('sma200'))}" if sell else
+         f"Why: above yesterday's high {fp(rec['breakout_level'])}, at the high of day, "
+         f"y-close {fp(rec.get('yesterday_close'))} > SMA200 {fp(rec.get('sma200'))}"),
     ])
 
 
@@ -435,11 +486,12 @@ def fmt_partial(rec: dict, price: float, thai: bool) -> str:
         return compact_partial(rec, price, thai)
     c = rec.get("currency", "")
     fp = lambda v: fmt_price(v, c)  # noqa: E731
+    sl = trade_fmt.stop_arrow(side_of(rec))
     if thai:
         return (f"✅ {EXIT} ออกครึ่งที่ T/P: {rec['name']} ({rec['symbol']}) {fp(price)} (+{rec['partial_r']:g}R) "
-                f"ปิดครึ่งไม้ | {DOWN} ตัดขาดทุนตอนนี้ {fp(rec['stop'])} (เลื่อนตามราคา)")
+                f"ปิดครึ่งไม้ | {sl} ตัดขาดทุนตอนนี้ {fp(rec['stop'])} (เลื่อนตามราคา)")
     return (f"PARTIAL {EXIT} {rec['name']} ({rec['symbol']}): {fp(price)} reached +{rec['partial_r']:g}R; take half, "
-            f"trail the rest, {DOWN} current stop {fp(rec['stop'])}")
+            f"trail the rest, {sl} current stop {fp(rec['stop'])}")
 
 
 def fmt_trail(rec: dict, thai: bool) -> str:
@@ -447,18 +499,24 @@ def fmt_trail(rec: dict, thai: bool) -> str:
         return compact_trail(rec, thai)
     c = rec.get("currency", "")
     fp = lambda v: fmt_price(v, c)  # noqa: E731
-    locked = (rec["stop"] - rec["entry"]) / rec["risk"]
+    sell = side_of(rec) == "sell"
+    sl = trade_fmt.stop_arrow(side_of(rec))
+    locked = _dir(rec) * (rec["stop"] - rec["entry"]) / rec["risk"]
     if thai:
+        if sell:
+            state = "ล็อกกำไร" if rec["stop"] < rec["entry"] else "ยังสูงกว่าราคาเข้า"
+            return (f"🔽 {rec['name']} ({rec['symbol']}) {sl} ตัดขาดทุนเลื่อนลงเป็น {fp(rec['stop'])} "
+                    f"(ต่ำสุด {fp(best_price(rec))}) {state} {locked:+.2f}R")
         state = "ล็อกกำไร" if rec["stop"] > rec["entry"] else "ยังต่ำกว่าราคาเข้า"
-        return (f"🔼 {rec['name']} ({rec['symbol']}) {DOWN} ตัดขาดทุนเลื่อนขึ้นเป็น {fp(rec['stop'])} "
+        return (f"🔼 {rec['name']} ({rec['symbol']}) {sl} ตัดขาดทุนเลื่อนขึ้นเป็น {fp(rec['stop'])} "
                 f"(สูงสุด {fp(rec['highest'])}) {state} {locked:+.2f}R")
-    return (f"TRAIL {rec['name']} ({rec['symbol']}): {DOWN} stop raised to {fp(rec['stop'])} "
-            f"(highest {fp(rec['highest'])}, {locked:+.2f}R locked on the remainder)")
+    return (f"TRAIL {rec['name']} ({rec['symbol']}): {sl} stop {'lowered' if sell else 'raised'} to {fp(rec['stop'])} "
+            f"({'lowest' if sell else 'highest'} {fp(best_price(rec))}, {locked:+.2f}R locked on the remainder)")
 
 
 def fmt_stopped(rec: dict, price: float, thai: bool, score: str = "") -> str:
+    trailed = _dir(rec) * (rec["stop"] - rec["initial_stop"]) > 0
     if _compact():
-        trailed = rec["stop"] > rec["initial_stop"]
         how = ("SL เลื่อนตาม" if trailed else "SL") if thai else ("trailing SL" if trailed else "SL")
         return compact_result(rec, rec["stop"], how, thai, score)
     c = rec.get("currency", "")
@@ -466,10 +524,10 @@ def fmt_stopped(rec: dict, price: float, thai: bool, score: str = "") -> str:
     r = combined_r(rec, rec["stop"])
     t = _when(rec["triggered_at"], thai, with_date=True)
     if thai:
-        kind_th = "จุดตัดขาดทุนที่เลื่อนตาม" if rec["stop"] > rec["initial_stop"] else "จุดตัดขาดทุน"
+        kind_th = "จุดตัดขาดทุนที่เลื่อนตาม" if trailed else "จุดตัดขาดทุน"
         return (f"⛔ {EXIT} ออกที่ตัดขาดทุน: {rec['name']} ({rec['symbol']}) {fp(price)} ถึง{kind_th} "
                 f"{fp(rec['stop'])} ปิดไม้ที่เหลือ | ผลรวม {r:+.2f}R (สัญญาณ {t})")
-    return (f"STOP {EXIT} {rec['name']} ({rec['symbol']}): {fp(price)} <= stop {fp(rec['stop'])}; close the rest, "
+    return (f"STOP {EXIT} {rec['name']} ({rec['symbol']}): {fp(price)} {'>=' if side_of(rec) == 'sell' else '<='} stop {fp(rec['stop'])}; close the rest, "
             f"combined result {r:+.2f}R (signal {t})")
 
 
@@ -489,13 +547,14 @@ def fmt_expired(rec: dict, price: float, thai: bool, score: str = "") -> str:
 
 def fmt_held(it: SpecialItem, reason: str, thai: bool) -> str:
     c = it.currency
+    badge = trade_fmt.badge(it.side or "buy")
     if _compact():
-        return (f"⏸ {it.symbol} {BUY_BADGE} ยังไม่นับ: {reason}" if thai
-                else f"⏸ {it.symbol} {BUY_BADGE} held: {reason}")
+        return (f"⏸ {it.symbol} {badge} ยังไม่นับ: {reason}" if thai
+                else f"⏸ {it.symbol} {badge} held: {reason}")
     if thai:
-        return (f"⏸ {it.name} ({it.symbol}) เข้าเงื่อนไข {BUY_BADGE} ที่ {fmt_price(it.price, c)} แต่ยังไม่นับ "
+        return (f"⏸ {it.name} ({it.symbol}) เข้าเงื่อนไข {badge} ที่ {fmt_price(it.price, c)} แต่ยังไม่นับ "
                 f"เพราะ{reason} (แจ้งวันละครั้ง นับใหม่เมื่อพ้นช่วงนี้)")
-    return f"HELD {BUY_BADGE} {it.name} ({it.symbol}) at {fmt_price(it.price, c)}: {reason}"
+    return f"HELD {badge} {it.name} ({it.symbol}) at {fmt_price(it.price, c)}: {reason}"
 
 
 def fmt_weakened(rec: dict, price: float, thai: bool) -> str:
@@ -504,11 +563,14 @@ def fmt_weakened(rec: dict, price: float, thai: bool) -> str:
     c = rec.get("currency", "")
     fp = lambda v: fmt_price(v, c)  # noqa: E731
     t = _when(rec["triggered_at"], thai, with_date=True)
+    sell = side_of(rec) == "sell"
+    sl = trade_fmt.stop_arrow(side_of(rec))
     if thai:
-        return (f"⚠️ {rec['name']} ({rec['symbol']}) {fp(price)} หลุดใต้จุดสูงสุดเมื่อวาน {fp(rec['breakout_level'])} "
-                f"สัญญาณ {t} อ่อนลง | {DOWN} ตัดขาดทุนยัง {fp(rec['stop'])}")
-    return (f"WEAKENED {rec['name']} ({rec['symbol']}): {fp(price)} back below breakout level "
-            f"{fp(rec['breakout_level'])} (signal {t}); {DOWN} stop still {fp(rec['stop'])}")
+        crossed = "กลับขึ้นเหนือจุดต่ำสุดเมื่อวาน" if sell else "หลุดใต้จุดสูงสุดเมื่อวาน"
+        return (f"⚠️ {rec['name']} ({rec['symbol']}) {fp(price)} {crossed} {fp(rec['breakout_level'])} "
+                f"สัญญาณ {t} อ่อนลง | {sl} ตัดขาดทุนยัง {fp(rec['stop'])}")
+    return (f"WEAKENED {rec['name']} ({rec['symbol']}): {fp(price)} back {'above' if sell else 'below'} breakout level "
+            f"{fp(rec['breakout_level'])} (signal {t}); {sl} stop still {fp(rec['stop'])}")
 
 
 # Main loop body ------------------------------------------------------------------
@@ -532,10 +594,12 @@ def run_watch(
     messages: list[str] = []
     kinds: list[str] = []                  # alert kind per message: new / exit / trail / weakened / held
     keyboards: dict[int, dict] = {}        # index in ``messages`` -> inline keyboard (owner only)
+    sides: list[str] = []                  # the side each message is about: a sell reaches the groups only with GROUP_SELL_ALERTS
 
-    def add(kind: str, text: str) -> None:
+    def add(kind: str, text: str, side: str = "buy") -> None:
         messages.append(text)
         kinds.append(kind)
+        sides.append(side)
     stamp = now.isoformat(timespec="seconds")
     decisions: list[tuple] = []            # (item, code, reason): why each symbol did or did not signal
 
@@ -563,7 +627,7 @@ def run_watch(
                     key = f"hold:{it.symbol}"
                     if state.get(key, {}).get("date") != today.isoformat():
                         state[key] = {"date": today.isoformat(), "reason": reason, "at": stamp, "symbol": it.symbol}
-                        add("held", fmt_held(it, reason, thai))
+                        add("held", fmt_held(it, reason, thai), it.side or "buy")
                     log.info("%s: signal held back: %s", it.symbol, reason)
                     decisions.append((it, "held", f"ครบทุกเงื่อนไข แต่ตัวกรองให้รอ: {reason}"))
                     continue
@@ -572,39 +636,45 @@ def run_watch(
                 rec["strategy_version"] = decision_log.strategy_version()
                 decisions.append((it, "signal", f"ครบทุกเงื่อนไข ออกสัญญาณ #{rec['no']} ที่ราคา {rec['entry']}"))
                 state[it.symbol] = rec
-                add("new", fmt_new(rec, thai))
+                add("new", fmt_new(rec, thai), side_of(rec))
                 if config.EA_BRIDGE_ENABLED and it.source == "mt5":
                     from . import telegram_commands
                     keyboards[len(messages) - 1] = telegram_commands.signal_keyboard(it.symbol, rec["date"])
-                log.info("%s: NEW signal entry=%s stop=%s partial=%s", it.symbol, rec["entry"], rec["stop"], rec["partial_level"])
+                log.info("%s: NEW %s signal entry=%s stop=%s partial=%s", it.symbol, rec["side"], rec["entry"], rec["stop"], rec["partial_level"])
             continue
 
         # follow an open signal --------------------------------------------------
         decisions.append((it, "tracking", f"กำลังติดตามสัญญาณ #{rec.get('no', '-')} ที่เปิดอยู่ จึงไม่ออกสัญญาณใหม่"))
         rec["last_price"], rec["updated_at"] = price, stamp
-        rec["highest"] = max(float(rec["highest"]), price)
-        new_trail = rec["highest"] - rec["trail_atr_mult"] * rec["atr"]
-        rec["stop"] = max(float(rec["stop"]), new_trail)
+        d = _dir(rec)                                   # +1 buy, -1 sell
+        if d > 0:
+            rec["highest"] = max(float(rec["highest"]), price)
+            new_trail = rec["highest"] - rec["trail_atr_mult"] * rec["atr"]
+            rec["stop"] = max(float(rec["stop"]), new_trail)          # only ever raised
+        else:
+            rec["lowest"] = min(float(rec["lowest"]), price)
+            new_trail = rec["lowest"] + rec["trail_atr_mult"] * rec["atr"]
+            rec["stop"] = min(float(rec["stop"]), new_trail)          # only ever lowered
 
-        if price <= rec["stop"]:
+        if d * (price - rec["stop"]) <= 0:
             rec.update(status="stopped", closed_at=stamp, exit_price=rec["stop"], result_r=combined_r(rec, rec["stop"]))
             record_result(rec, state_path)
-            add("exit", fmt_stopped(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)))
+            add("exit", fmt_stopped(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)), side_of(rec))
             continue
         if today > date.fromisoformat(rec["expires_on"]):
             rec.update(status="expired", closed_at=stamp, exit_price=price, result_r=combined_r(rec, price))
             record_result(rec, state_path)
-            add("exit", fmt_expired(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)))
+            add("exit", fmt_expired(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)), side_of(rec))
             continue
-        if not rec.get("partial_taken") and price >= rec["partial_level"]:
+        if not rec.get("partial_taken") and d * (price - rec["partial_level"]) >= 0:
             rec.update(partial_taken=True, partial_price=price, partial_at=stamp, status="partial")
-            add("exit", fmt_partial(rec, price, thai))
-        elif rec["status"] == "active" and price < rec["breakout_level"]:
+            add("exit", fmt_partial(rec, price, thai), side_of(rec))
+        elif rec["status"] == "active" and d * (price - rec["breakout_level"]) < 0:
             rec["status"] = "weakened"
-            add("weakened", fmt_weakened(rec, price, thai))
-        if rec["stop"] - float(rec.get("last_notified_stop", rec["initial_stop"])) >= config.TRAIL_NOTIFY_ATR * rec["atr"]:
+            add("weakened", fmt_weakened(rec, price, thai), side_of(rec))
+        if d * (rec["stop"] - float(rec.get("last_notified_stop", rec["initial_stop"]))) >= config.TRAIL_NOTIFY_ATR * rec["atr"]:
             rec["last_notified_stop"] = rec["stop"]
-            add("trail", fmt_trail(rec, thai))
+            add("trail", fmt_trail(rec, thai), side_of(rec))
 
     save_state(state, state_path)
     if state_path is None:
@@ -623,6 +693,6 @@ def run_watch(
 
     if send:
         # owner: every alert (with the confirm buttons); groups: only the kinds in GROUP_ALERTS, plain text
-        for i, (m, kind) in enumerate(zip(messages, kinds)):
-            tg.send_alert(m, kind, reply_markup=keyboards.get(i))
+        for i, (m, kind, side) in enumerate(zip(messages, kinds, sides)):
+            tg.send_alert(m, kind, reply_markup=keyboards.get(i), groups=side != "sell" or config.GROUP_SELL_ALERTS)
     return messages

@@ -714,20 +714,24 @@ def _trend_join_row(rec: dict, live_keys: set) -> dict:
     tracking = status in ("active", "weakened", "partial")
     if tracking and key not in live_keys:
         status = "dropped"
-    trailed = float(rec.get("stop") or 0) > float(rec.get("initial_stop") or 0)
+    sell = str(rec.get("side") or "buy").lower() == "sell"
+    moved = float(rec.get("stop") or 0) - float(rec.get("initial_stop") or 0)
+    trailed = moved < 0 if sell else moved > 0          # a sell's stop is lowered, a buy's raised
     exit_th = {
         "active": "ยังติดตามอยู่", "weakened": "ยังติดตามอยู่ (สัญญาณอ่อนลง)", "partial": "ปิดครึ่งแล้ว ที่เหลือวิ่งตาม S/L",
         "stopped": "ชน S/L ที่เลื่อนตาม" if trailed else "ชน S/L", "expired": f"ครบ {rec.get('max_hold_days', 10)} วันทำการ",
         "dropped": "หยุดติดตาม (นำออกจากรายการเฝ้าดู)",
     }.get(status, status)
     return {
-        "kind": "สัญญาณ Trend-join", "no": rec.get("no"), "symbol": rec.get("symbol"), "side": "buy",
+        "kind": "สัญญาณ Trend-join", "no": rec.get("no"), "symbol": rec.get("symbol"), "side": "sell" if sell else "buy",
         "entry_time": _iso_utc(rec.get("triggered_at")), "entry": rec.get("entry"),
         "stop": rec.get("initial_stop") or rec.get("stop"), "tp": rec.get("partial_level"),
         "exit": rec.get("exit_price"), "exit_time": _iso_utc(rec.get("closed_at")), "r": rec.get("result_r"),
         "status": status, "open": status in ("active", "weakened", "partial"),
-        "why_entry": f"ทะลุ High เมื่อวาน {_px(rec.get('breakout_level'))} ที่จุดสูงสุดของวัน "
-                     f"และปิดเมื่อวาน {_px(rec.get('yesterday_close'))} เหนือ SMA200 {_px(rec.get('sma200'))}",
+        "why_entry": (f"หลุด Low เมื่อวาน {_px(rec.get('breakout_level'))} ที่จุดต่ำสุดของวัน "
+                      f"และปิดเมื่อวาน {_px(rec.get('yesterday_close'))} ใต้ SMA200 {_px(rec.get('sma200'))}" if sell else
+                      f"ทะลุ High เมื่อวาน {_px(rec.get('breakout_level'))} ที่จุดสูงสุดของวัน "
+                      f"และปิดเมื่อวาน {_px(rec.get('yesterday_close'))} เหนือ SMA200 {_px(rec.get('sma200'))}"),
         "why_exit": exit_th,
     }
 

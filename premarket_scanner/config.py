@@ -125,6 +125,14 @@ EA_FILES_DIR: str = _env_str("EA_FILES_DIR", "")              # empty = <MT5 Com
 EA_RISK_PCT: float = _env_float("EA_RISK_PCT", 1.0)            # % of balance risked per trade (lot sizing)
 EA_TP_R: float = _env_float("EA_TP_R", 1.0)                    # take-profit written to the request, in R (0 = none)
 EA_REQUEST_MAX_AGE_MIN: int = _env_int("EA_REQUEST_MAX_AGE_MIN", 15)
+# The confirm buttons (Telegram and the dashboard) work this many minutes after their signal. Later the price may be
+# far from the planned entry, and a lot sized from that entry risks more than EA_RISK_PCT. At least 1.
+CONFIRM_MAX_AGE_MIN: int = max(1, _env_int("CONFIRM_MAX_AGE_MIN", 30))
+# ... and only while the price an order would get (the ask for a buy, the bid for a sell) is within this many R of the
+# signal's first risk from its entry, either way: further off, a lot sized from the entry no longer matches EA_RISK_PCT.
+CONFIRM_MAX_DRIFT_R: float = _env_float("CONFIRM_MAX_DRIFT_R", 0.5)
+if CONFIRM_MAX_DRIFT_R <= 0:
+    CONFIRM_MAX_DRIFT_R = 0.5
 EA_RESULTS_TO_GROUP: bool = _env_bool("EA_RESULTS_TO_GROUP", False)   # EA outcomes of confirmed signals (never the 🧪 tests)
 # Risk gate: can only block order requests. A breach switches the dashboard's stop on by itself.
 RISK_GATE_ENABLED: bool = _env_bool("RISK_GATE_ENABLED", True)
@@ -176,6 +184,16 @@ TRAIL_ATR_MULT: float = _env_float("TRAIL_ATR_MULT", 2.0)
 # Trend strength: a new signal needs yesterday's daily ADX(14) at or above this (0 = off). On 10 years
 # of gold, 2 ATR trail + ADX >= 20 won 64% against 52% with a better average result (backtest_gold.py)
 ADX_MIN: float = _env_float("ADX_MIN", 20.0)
+# Which side the Trend-join rules may signal: long = buy in an uptrend only (the default); short = the
+# mirror, sell in a downtrend only (below yesterday's low at the low of the day); both = the 200-day average
+# picks the side each day. On 10 years of gold the mirror short averaged -0.08R a trade and was positive in
+# few years (backtest_gold_short.py), so it stays off until it is asked for.
+TREND_SIDES: str = _env_str("TREND_SIDES", "long").lower()
+if TREND_SIDES not in ("long", "short", "both"):
+    TREND_SIDES = "long"
+# Sell-side alerts of Scanner C go to the owner only; true = the groups in TELEGRAM_EXTRA_CHAT_IDS get them too
+# (the kinds in GROUP_ALERTS). Switching the sell side on is one decision, telling other people another.
+GROUP_SELL_ALERTS: bool = _env_bool("GROUP_SELL_ALERTS", False)
 MAX_HOLD_DAYS: int = _env_int("MAX_HOLD_DAYS", 10)
 TRAIL_NOTIFY_ATR: float = _env_float("TRAIL_NOTIFY_ATR", 0.5)   # alert when the stop rises this many ATR
 STALE_QUOTE_MIN: int = _env_int("STALE_QUOTE_MIN", 30)    # ignore quotes older than this (market closed)

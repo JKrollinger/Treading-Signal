@@ -125,8 +125,8 @@ def _bkk(iso_or_dt) -> str:
     return dt.astimezone(BKK).strftime("%d/%m %H:%M")
 
 
-def _signal_note(symbol: str, thai: bool) -> str:
-    """Mention the bot's own open signal for this symbol, if there is one."""
+def _signal_note(symbol: str, thai: bool, side=None) -> str:
+    """Mention the bot's own open signal for this symbol, if there is one: the position goes with it or against it."""
     try:
         from . import special_watch
         rec = special_watch.load_state().get(symbol)
@@ -134,6 +134,8 @@ def _signal_note(symbol: str, thai: bool) -> str:
         rec = None
     if rec and rec.get("status") in special_watch.TRACKING:
         t = datetime.fromisoformat(rec["triggered_at"]).astimezone(BKK).strftime("%d/%m %H:%M")
+        if side is not None and trade_fmt.is_sell(side) != (special_watch.side_of(rec) == "sell"):
+            return f" (สวนทางกับสัญญาณบอทเมื่อ {t} น. ไทย)" if thai else f" (against the bot signal of {t} Bangkok)"
         return f" (ตรงกับสัญญาณบอทเมื่อ {t} น. ไทย)" if thai else f" (matches the bot signal of {t} Bangkok)"
     return ""
 
@@ -164,11 +166,11 @@ def format_section(snap: dict | None, thai: bool) -> list[str]:
             if thai:
                 lines.append(f"{i}. {p['symbol']} {side} {p['volume']:g} ล็อต {ENTRY} เข้า {_price(p['price_open'], p['symbol'])} "
                              f"ตอนนี้ {_price(p['price_current'], p['symbol'])} | {sl_arrow} S/L {sl} | {tp_arrow} T/P {tp} | "
-                             f"กำไร {_money(p['profit'], cur)} (เปิด {_bkk(p['opened_at'])} น. ไทย){_signal_note(p['symbol'], True)}")
+                             f"กำไร {_money(p['profit'], cur)} (เปิด {_bkk(p['opened_at'])} น. ไทย){_signal_note(p['symbol'], True, p['type'])}")
             else:
                 lines.append(f"{i}. {p['symbol']} {side} {p['volume']:g} lots {ENTRY} @ {_price(p['price_open'], p['symbol'])} "
                              f"now {_price(p['price_current'], p['symbol'])} | {sl_arrow} SL {sl} | {tp_arrow} TP {tp} | "
-                             f"P/L {_money(p['profit'], cur)} (opened {_bkk(p['opened_at'])}){_signal_note(p['symbol'], False)}")
+                             f"P/L {_money(p['profit'], cur)} (opened {_bkk(p['opened_at'])}){_signal_note(p['symbol'], False, p['type'])}")
     closed = snap["closed_today"]
     total = sum(c["profit"] for c in closed)
     if thai:
@@ -186,10 +188,10 @@ def fmt_opened(p: dict, cur: str, thai: bool) -> str:
     if thai:
         text = (f"📗 {ENTRY} เปิดไม้ใหม่ใน MT5: {p['symbol']} {side} {p['volume']:g} ล็อต เข้า {_price(p['price_open'], p['symbol'])}"
                 f" | {sl_arrow} S/L {sl or 'ยังไม่ได้ตั้ง ⚠️ ควรตั้งทันที'} | {tp_arrow} T/P {tp or 'ยังไม่ได้ตั้ง'}"
-                f"{_signal_note(p['symbol'], True)}")
+                f"{_signal_note(p['symbol'], True, p['type'])}")
     else:
         text = (f"OPENED {ENTRY} in MT5: {p['symbol']} {side} {p['volume']:g} lots @ {_price(p['price_open'], p['symbol'])}"
-                f" | {sl_arrow} SL {sl or 'NONE - set one'} | {tp_arrow} TP {tp or 'none'}{_signal_note(p['symbol'], False)}")
+                f" | {sl_arrow} SL {sl or 'NONE - set one'} | {tp_arrow} TP {tp or 'none'}{_signal_note(p['symbol'], False, p['type'])}")
     return text
 
 

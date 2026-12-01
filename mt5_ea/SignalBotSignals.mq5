@@ -163,30 +163,32 @@ void DrawSignal(string no, string side, string status, datetime tEntry, double e
       return;
    string key = PFX + (no != "" ? no : IntegerToString((long)tEntry)) + "_";
    string tag = (no != "" ? "#" + no + " " : "") + side;
+   bool isSell = (StringFind(side, "SELL") == 0);          // a sell: the stop above the entry, TP1 below, the stop only ever lowered
+   bool moved  = isSell ? (slNow < slInitial) : (slNow > slInitial);
    datetime tEnd = open ? TimeCurrent() : tExit;
    if(tEnd <= tEntry)
       tEnd = tEntry + PeriodSeconds();
 
    // entry arrow and label
-   Marker(key + "in", OBJ_ARROW_BUY, tEntry, entry, InpEntryColor, tag + " entry " + Px(entry));
+   Marker(key + "in", isSell ? OBJ_ARROW_SELL : OBJ_ARROW_BUY, tEntry, entry, InpEntryColor, tag + " entry " + Px(entry));
    Label(key + "tag", tEntry, entry, " " + tag + " " + Px(entry), InpEntryColor, ANCHOR_LEFT_LOWER);
 
    // levels: entry, initial SL, TP1 (rays to the right while the signal is open)
    Segment(key + "en", tEntry, entry, tEnd, entry, InpEntryColor, STYLE_DOT, 1, open, tag + " entry " + Px(entry));
-   Segment(key + "sl0", tEntry, slInitial, tEnd, slInitial, InpSLColor, STYLE_DASH, 1, open && slNow <= slInitial,
+   Segment(key + "sl0", tEntry, slInitial, tEnd, slInitial, InpSLColor, STYLE_DASH, 1, open && !moved,
            tag + " SL " + Px(slInitial));
-   Label(key + "sl0t", tEntry, slInitial, " SL " + Px(slInitial), InpSLColor, ANCHOR_LEFT_UPPER);
+   Label(key + "sl0t", tEntry, slInitial, " SL " + Px(slInitial), InpSLColor, isSell ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
    Segment(key + "tp", tEntry, tp1, tEnd, tp1, InpTPColor, STYLE_DASH, 1, open && !tp1Hit,
            tag + " TP1 " + Px(tp1) + (tp1Hit ? " (hit, half closed)" : " (half off)"));
-   Label(key + "tpt", tEntry, tp1, " TP1 " + Px(tp1) + (tp1Hit ? " hit" : ""), InpTPColor, ANCHOR_LEFT_LOWER);
+   Label(key + "tpt", tEntry, tp1, " TP1 " + Px(tp1) + (tp1Hit ? " hit" : ""), InpTPColor, isSell ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
 
    if(open)
      {
       // the trailing stop now (only when it has moved from the initial SL)
-      if(slNow > slInitial)
+      if(moved)
         {
          Segment(key + "sl", tEntry, slNow, TimeCurrent(), slNow, InpSLColor, STYLE_SOLID, 2, true, tag + " SL now " + Px(slNow));
-         Label(key + "slt", tEntry, slNow, " SL now " + Px(slNow), InpSLColor, ANCHOR_LEFT_UPPER);
+         Label(key + "slt", tEntry, slNow, " SL now " + Px(slNow), InpSLColor, isSell ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
         }
       return;
      }
@@ -266,8 +268,9 @@ void Redraw(bool force)
          int k = ArraySize(panel);
          ArrayResize(panel, k + 1);
          double sl0 = StringToDouble(f[6]), sl = StringToDouble(f[7]);
+         bool moved = (StringFind(f[2], "SELL") == 0) ? (sl < sl0) : (sl > sl0);      // a sell's stop is lowered, a buy's raised
          panel[k] = (f[0] != "" ? "#" + f[0] + " " : "") + f[2] + " " + Px(StringToDouble(f[5]))
-                    + " | SL " + Px(sl > sl0 ? sl : sl0) + (sl > sl0 ? " (moved)" : "")
+                    + " | SL " + Px(moved ? sl : sl0) + (moved ? " (moved)" : "")
                     + " | TP1 " + Px(StringToDouble(f[8])) + (f[9] == "1" ? " hit" : "");
         }
       if(g_logNext)

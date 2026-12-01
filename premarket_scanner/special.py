@@ -121,15 +121,16 @@ def tradingview_equivalent(symbol: str) -> str | None:
 @dataclass
 class TradePlan:
     entry: float
-    stop: float            # initial stop = entry - STOP_ATR_MULT x ATR
-    target: float          # partial-profit level = entry + PARTIAL_R x risk (half the position)
+    stop: float            # initial stop = entry - STOP_ATR_MULT x ATR (above the entry for a sell)
+    target: float          # partial-profit level = entry + PARTIAL_R x risk (half the position; below the entry for a sell)
     atr: float
     risk_pct: float        # distance to the stop, % of entry
     reward_pct: float      # distance to the partial level, % of entry
-    breakout_level: float  # yesterday's high; falling back below it weakens the setup
+    breakout_level: float  # yesterday's high (a sell: yesterday's low); price coming back across it weakens the setup
     trail_atr_mult: float = config.TRAIL_ATR_MULT
     partial_r: float = config.PARTIAL_R
     max_hold_days: int = config.MAX_HOLD_DAYS
+    side: str = "buy"      # "buy" or "sell"
 
 
 @dataclass
@@ -154,8 +155,12 @@ class SpecialItem:
     at_high_of_day: bool | None = None
     uptrend: bool | None = None          # yesterday's close above the 200-day average
     trend_strong: bool | None = None     # ADX at or above config.ADX_MIN (True when the filter is off)
-    signal: bool = False                 # all three of the above
+    signal: bool = False                 # every rule of ``side`` is met
     plan: TradePlan | None = None
+    below_yesterday_low: bool | None = None
+    at_low_of_day: bool | None = None
+    downtrend: bool | None = None        # yesterday's close below the 200-day average
+    side: str | None = None              # "buy" / "sell": the side the rules look at today (None = no side may trade)
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -324,19 +329,74 @@ def _fill_from_yahoo(items: dict[str, SpecialItem], today: date) -> None:
 
 
 # Snapshot + evaluation --------------------------------------------------------------
-def build_plan(price: float, atr: float | None, breakout_level: float | None) -> TradePlan | None:
+def allowed_sides() -> tuple[str, ...]:
+    """The sides TREND_SIDES lets the rules signal."""
+    return {"short": ("sell",), "both": ("buy", "sell")}.get(config.TREND_SIDES, ("buy",))
+
+
+def build_plan(price: float, atr: float | None, breakout_level: float | None, side: str = "buy") -> TradePlan | None:
+    """Entry at ``price``, the stop STOP_ATR_MULT x ATR away on the losing side, half off at PARTIAL_R x that risk."""
     if atr is None or atr <= 0 or price <= 0:
         return None
-    stop = price - config.STOP_ATR_MULT * atr
-    if stop <= 0:
+    sell = side == "sell"
+    if sell:
+        stop = price + config.STOP_ATR_MULT * atr
+        target = price - config.PARTIAL_R * (stop - price)
+        risk, reward = stop - price, price - target
+    else:
+        stop = price - config.STOP_ATR_MULT * atr
+        target = price + config.PARTIAL_R * (price - stop)
+        risk, reward = price - stop, target - price
+    if stop <= 0 or target <= 0:
         return None
-    target = price + config.PARTIAL_R * (price - stop)
     return TradePlan(
         entry=price, stop=stop, target=target, atr=atr,
-        risk_pct=(price - stop) / price * 100.0,
-        reward_pct=(target - price) / price * 100.0,
+        risk_pct=risk / price * 100.0,
+        reward_pct=reward / price * 100.0,
         breakout_level=breakout_level if breakout_level is not None else price,
+        side="sell" if sell else "buy",
     )
+
+
+def evaluate(it: SpecialItem) -> SpecialItem:
+    """The rule flags, the side, the signal and the plan, from the prices already on the item.
+
+    The sell rules are the buy rules upside down: yesterday's close below the 200-day average, the price
+    below yesterday's low and at the low of the day. Trend strength (ADX) has no direction, so it is shared.
+    With TREND_SIDES=both the 200-day average picks the one side that may signal today.
+    """
+    p = it.price
+    tol = config.HOD_TOLERANCE_PCT / 100.0
+    if p is not None and it.yesterday_high is not None:
+        it.above_yesterday_high = p > it.yesterday_high
+    if p is not None and it.day_high:
+        it.at_high_of_day = p >= it.day_high * (1.0 - tol)
+    if p is not None and it.yesterday_low is not None:
+        it.below_yesterday_low = p < it.yesterday_low
+    if p is not None and it.day_low:
+        it.at_low_of_day = p <= it.day_low * (1.0 + tol)
+    if it.yesterday_close is not None and it.sma200 is not None:
+        it.uptrend = it.yesterday_close > it.sma200
+        it.downtrend = it.yesterday_close < it.sma200
+    if config.ADX_MIN <= 0:
+        it.trend_strong = True
+    elif it.adx is not None:
+        it.trend_strong = it.adx >= config.ADX_MIN
+    sides = allowed_sides()
+    if len(sides) == 1:
+        it.side = sides[0]
+    else:
+        it.side = "buy" if it.uptrend else ("sell" if it.downtrend else None)
+    if it.side == "buy":
+        it.signal = bool(it.above_yesterday_high and it.at_high_of_day and it.uptrend and it.trend_strong)
+    elif it.side == "sell":
+        it.signal = bool(it.below_yesterday_low and it.at_low_of_day and it.downtrend and it.trend_strong)
+    else:
+        it.signal = False
+    if p is not None:
+        sell = it.side == "sell"
+        it.plan = build_plan(p, it.atr, it.yesterday_low if sell else it.yesterday_high, "sell" if sell else "buy")
+    return it
 
 
 def fetch_special(symbols: list[str] | None = None, thai: bool = True) -> list[SpecialItem]:
@@ -372,20 +432,7 @@ def fetch_special(symbols: list[str] | None = None, thai: bool = True) -> list[S
             log.warning("Yahoo failed for the special watchlist: %s", exc)
 
     for it in items.values():
-        p = it.price
-        if p is not None and it.yesterday_high is not None:
-            it.above_yesterday_high = p > it.yesterday_high
-        if p is not None and it.day_high:
-            it.at_high_of_day = p >= it.day_high * (1.0 - config.HOD_TOLERANCE_PCT / 100.0)
-        if it.yesterday_close is not None and it.sma200 is not None:
-            it.uptrend = it.yesterday_close > it.sma200
-        if config.ADX_MIN <= 0:
-            it.trend_strong = True
-        elif it.adx is not None:
-            it.trend_strong = it.adx >= config.ADX_MIN
-        it.signal = bool(it.above_yesterday_high and it.at_high_of_day and it.uptrend and it.trend_strong)
-        if p is not None:
-            it.plan = build_plan(p, it.atr, it.yesterday_high)
+        evaluate(it)
     return [items[s] for s in symbols]
 
 

@@ -11,13 +11,18 @@
 //| then, and while InpDryRun = true, the EA only validates requests  |
 //| and reports what it WOULD do.                                     |
 //|                                                                   |
+//| SELL requests (the bot writes them when TREND_SIDES is short or   |
+//| both) are validated the same way. Their order line is left out    |
+//| too: see  >>> ADD SELL ORDER CODE HERE <<<  (CTrade::Sell). Until |
+//| you add it a sell is checked and turned down, never sent.         |
+//|                                                                   |
 //| Install: MetaEditor > File > Open this file > Compile (F7), then  |
 //| drag "SignalBotBridge" from Navigator > Expert Advisors onto any   |
 //| chart, tick "Allow Algo Trading" in its settings and press the    |
 //| AutoTrading button. Use a DEMO account first.                     |
 //+------------------------------------------------------------------+
 #property copyright "Signal Bot"
-#property version   "1.00"
+#property version   "1.10"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -169,8 +174,14 @@ void HandleRequest(string id, string createdUtc, string symbol, string side,
    datetime created = StringToTime(createdUtc);          // "YYYY.MM.DD HH:MM:SS" written as UTC
    if(created > 0 && TimeGMT() - created > InpMaxAgeMinutes * 60)
      { WriteResult(id, "EXPIRED", 0, 0, lots, "request older than " + IntegerToString(InpMaxAgeMinutes) + " min"); return; }
-   if(side != "BUY")
-     { WriteResult(id, "REJECTED", 0, 0, lots, "only BUY is supported"); return; }
+   bool isSell = (side == "SELL");
+   if(side != "BUY" && !isSell)
+     { WriteResult(id, "REJECTED", 0, 0, lots, "unknown side: only BUY and SELL are read"); return; }
+   // the stop belongs on the losing side of the entry and the target on the winning side
+   if(sl > 0 && entryRef > 0 && (isSell ? sl <= entryRef : sl >= entryRef))
+     { WriteResult(id, "REJECTED", 0, 0, lots, isSell ? "a SELL needs its stop above the entry" : "a BUY needs its stop below the entry"); return; }
+   if(tp > 0 && entryRef > 0 && (isSell ? tp >= entryRef : tp <= entryRef))
+     { WriteResult(id, "REJECTED", 0, 0, lots, isSell ? "a SELL needs its target below the entry" : "a BUY needs its target above the entry"); return; }
    if(!SymbolSelect(symbol, true))
      { WriteResult(id, "REJECTED", 0, 0, lots, "symbol not found at this broker"); return; }
    if(PositionsTotal() >= InpMaxPositions)
@@ -190,20 +201,43 @@ void HandleRequest(string id, string createdUtc, string symbol, string side,
    int    digits  = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
    double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
    double ask     = SymbolInfoDouble(symbol, SYMBOL_ASK);
+   double bid     = SymbolInfoDouble(symbol, SYMBOL_BID);
    double minDist = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
-   if(ask <= 0) { WriteResult(id, "REJECTED", 0, 0, lots, "no price (market closed?)"); return; }
-   if(sl > 0 && ask - sl < minDist) sl = ask - minDist;
-   if(tp > 0 && tp - ask < minDist) tp = ask + minDist;
+   if(ask <= 0 || (isSell && bid <= 0)) { WriteResult(id, "REJECTED", 0, 0, lots, "no price (market closed?)"); return; }
+   double quote   = isSell ? bid : ask;               // a buy is filled at the ask, a sell at the bid
+   if(isSell)
+     {
+      // a sell is closed at the ask: the stop at least the minimum distance above it, the target below it
+      if(sl > 0 && sl - ask < minDist) sl = ask + minDist;
+      if(tp > 0 && ask - tp < minDist) tp = ask - minDist;
+     }
+   else
+     {
+      if(sl > 0 && ask - sl < minDist) sl = ask - minDist;
+      if(tp > 0 && tp - ask < minDist) tp = ask + minDist;
+     }
    sl = NormalizeDouble(sl, digits);
    tp = NormalizeDouble(tp, digits);
-   if(sl <= 0) { WriteResult(id, "REJECTED", 0, ask, lots, "a stop loss is required"); return; }
+   if(sl <= 0) { WriteResult(id, "REJECTED", 0, quote, lots, "a stop loss is required"); return; }
 
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
-     { WriteResult(id, "REJECTED", 0, ask, lots, "AutoTrading or Allow Algo Trading is off"); return; }
+     { WriteResult(id, "REJECTED", 0, quote, lots, "AutoTrading or Allow Algo Trading is off"); return; }
 
-   string plan = "BUY " + symbol + " " + DoubleToString(lots, 2) + " lots SL " + DoubleToString(sl, digits) + " TP " + DoubleToString(tp, digits);
+   string plan = (isSell ? "SELL " : "BUY ") + symbol + " " + DoubleToString(lots, 2) + " lots SL " + DoubleToString(sl, digits) + " TP " + DoubleToString(tp, digits);
    if(InpDryRun)
-     { WriteResult(id, "DRYRUN", 0, ask, lots, "validated: " + plan + " (set InpDryRun=false after adding the order code)"); return; }
+     { WriteResult(id, "DRYRUN", 0, quote, lots, "validated: " + plan + " (set InpDryRun=false after adding the order code)"); return; }
+
+   if(isSell)
+     {
+      // >>> ADD SELL ORDER CODE HERE <<<
+      // The SELL order line is intentionally not included. To let the EA open sells, do here what
+      // the BUY block below does, with CTrade::Sell (see the MQL5 reference), and report the
+      // outcome with WriteResult the same way (FILLED or FAILED). Until then a sell request is
+      // checked and turned down right here, so that a SELL can never reach the BUY line below.
+      WriteResult(id, "REJECTED", 0, quote, lots, "checked but not sent: the EA has no SELL order line yet (" + plan + ")");
+      return;
+      // >>> END SELL <<<
+     }
 
    // >>> ADD ORDER CODE HERE <<<
    // Send a market BUY for `symbol` with volume `lots`, stop loss `sl`, take profit `tp`

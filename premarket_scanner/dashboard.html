@@ -457,6 +457,13 @@ function money(v, withSign=false, d=2){
   return !S.currency || S.currency === 'USD' ? `${s}$${a}` : `${s}${a} ${esc(S.currency)}`;
 }
 const px = v => { if (v == null) return '-'; const a = Math.abs(v); return num(v, a >= 1000 ? 2 : a >= 100 ? 3 : a >= 10 ? 4 : 5); };
+// The side the Trend-join rules read for a watch row. A row from a bot that knows the buy side only has no trend_ok: it is a buy row.
+function sideView(w){
+  const one = w.trend_ok === undefined, sell = !one && w.side === 'sell';
+  return {sell, none: !one && w.side == null, trendOk: one ? w.uptrend : w.trend_ok, broke: one ? w.above : w.broke, atExt: one ? w.at_high : w.at_extreme,
+    level: one ? w.y_high : w.level, lv: sell ? 'Low' : 'High', cross: sell ? 'หลุด' : 'ทะลุ', trend: sell ? 'ขาลง' : 'ขาขึ้น', word: sell ? 'ขาย' : 'ซื้อ'};
+}
+const tjName = set => ({short: 'Trend-join Short', both: 'Trend-join Long + Short'})[set && set.sides] || 'Trend-join Long';
 const ts = iso => Math.floor(new Date(iso).getTime() / 1000);
 const pad2 = n => String(n).padStart(2, '0');
 const bkk = sec => new Date((sec + BKK) * 1000);
@@ -582,7 +589,7 @@ function lineDefs(){
   const w = (live().watch || []).find(x => x.symbol === S.symbol);
   if (w && $('#show-levels').checked){
     if (w.signal){ add(w.signal.entry, C.gold, `สัญญาณ #${w.signal.no || ''} จุดเข้า`, D.Solid, 2); add(w.signal.stop, C.down, 'S/L ของสัญญาณ', D.Dashed); }
-    else if (w.plan && w.plan.ok){ add(w.plan.entry, C.gold, 'Buy Stop ที่ควรตั้ง', D.Dashed, 2); add(w.plan.stop, C.down, 'S/L ของคำสั่งรอ', D.Dotted); }
+    else if (w.plan && w.plan.ok){ add(w.plan.entry, C.gold, `${w.plan.type || 'Buy Stop'} ที่ควรตั้ง`, D.Dashed, 2); add(w.plan.stop, C.down, 'S/L ของคำสั่งรอ', D.Dotted); }
   }
   const sc = S.scalp;
   if (sc && sc.recent && S.tf === 'M5'){
@@ -765,21 +772,23 @@ function renderEntry(s){
     if (g){
       const mins = g.age_s == null ? '-' : Math.floor(g.age_s / 60) + ' นาที';
       const m = S.confirmMsg && S.confirmMsg.sym === w.symbol ? S.confirmMsg : null;
-      sig = entryKv('สัญญาณ', '#' + esc(String(g.no == null ? '-' : g.no)) + ' ซื้อ') + entryKv('จุดเข้า', f(g.entry)) + entryKv('S/L', f(g.stop)) + entryKv('ราคาตอนนี้', f(w.price)) + entryKv('เกิดมาแล้ว', mins)
-        + `<button class="btn confirm" data-act="confirm" data-sym="${esc(w.symbol)}" ${g.can && !S.confirming ? '' : 'disabled'}>${S.confirming ? 'กำลังส่ง…' : '✓ ยืนยัน ให้ EA ส่งคำสั่งซื้อ'}</button>`
+      sig = entryKv('สัญญาณ', '#' + esc(String(g.no == null ? '-' : g.no)) + (g.side === 'sell' ? ' ขาย' : ' ซื้อ')) + entryKv('จุดเข้า', f(g.entry)) + entryKv('S/L', f(g.stop)) + entryKv('ราคาตอนนี้', f(w.price)) + entryKv('เกิดมาแล้ว', mins)
+        + `<button class="btn confirm" data-act="confirm" data-sym="${esc(w.symbol)}" ${g.can && !S.confirming ? '' : 'disabled'}>${S.confirming ? 'กำลังส่ง…' : '✓ ยืนยัน ให้ EA ส่งคำสั่ง' + (g.side === 'sell' ? 'ขาย' : 'ซื้อ')}</button>`
         + (g.can ? '<div class="entry-note">กดปุ่ม หรือ Shift+Enter · EA คำนวณล็อตตามความเสี่ยงที่ตั้งไว้ และส่งพร้อม S/L</div>' : `<div class="entry-note bad">${esc(g.note || '')}</div>`)
         + (m ? `<div class="entry-note ${m.ok ? 'good' : 'bad'}" style="white-space:pre-wrap">${esc(m.text)}</div>` : '');
     } else {
-      const why = w.uptrend === false ? 'ราคาปิดเมื่อวานอยู่ใต้ SMA200 ระบบซื้อเฉพาะขาขึ้น' : w.strong === false ? `ADX รายวัน ${w.adx == null ? '-' : num(w.adx, 1)} ต่ำกว่า ${num(w.adx_min, 0)}`
-        : !w.above ? `รอราคาทะลุ High เมื่อวาน ${f(w.y_high)} (ขาดอีก ${f(w.to_breakout)})` : !w.at_high ? 'ทะลุแล้ว แต่ราคาถอยจาก High ของวัน' : w.held ? 'ครบเงื่อนไข แต่ตัวกรองเวลา/ข่าวให้รอ' : 'ครบเงื่อนไข รอรอบตรวจของบอท (ทุก 5 นาที)';
-      sig = `<div class="entry-note" style="color:#e9e6df">ยังไม่มีสัญญาณ</div><div class="entry-note">${esc(why)}</div><button class="btn confirm" disabled>✓ ยืนยัน ให้ EA ส่งคำสั่งซื้อ</button><div class="entry-note">ปุ่มจะใช้ได้เมื่อบอทออกสัญญาณ และจะมีเสียงเตือน</div>`;
+      const v = sideView(w);
+      const why = v.none ? 'ยังไม่มีค่า SMA200 จึงยังเลือกฝั่งซื้อหรือขายไม่ได้'
+        : v.trendOk === false ? (v.sell ? 'ราคาปิดเมื่อวานไม่ได้อยู่ใต้ SMA200 ฝั่งขายเข้าเฉพาะขาลง' : 'ราคาปิดเมื่อวานอยู่ใต้ SMA200 ระบบซื้อเฉพาะขาขึ้น') : w.strong === false ? `ADX รายวัน ${w.adx == null ? '-' : num(w.adx, 1)} ต่ำกว่า ${num(w.adx_min, 0)}`
+        : !v.broke ? `รอราคา${v.cross} ${v.lv} เมื่อวาน ${f(v.level)} (ขาดอีก ${f(w.to_breakout)})` : !v.atExt ? (v.sell ? 'หลุดแล้ว แต่ราคาเด้งจาก Low ของวัน' : 'ทะลุแล้ว แต่ราคาถอยจาก High ของวัน') : w.held ? 'ครบเงื่อนไข แต่ตัวกรองเวลา/ข่าวให้รอ' : 'ครบเงื่อนไข รอรอบตรวจของบอท (ทุก 5 นาที)';
+      sig = `<div class="entry-note" style="color:#e9e6df">ยังไม่มีสัญญาณ</div><div class="entry-note">${esc(why)}</div><button class="btn confirm" disabled>✓ ยืนยัน ให้ EA ส่งคำสั่ง${v.word}</button><div class="entry-note">ปุ่มจะใช้ได้เมื่อบอทออกสัญญาณ และจะมีเสียงเตือน</div>`;
     }
     const p = w.plan || {};
     pend = p.ok
-      ? entryKv('ประเภท', 'Buy Stop') + entryKv('ราคาที่ตั้ง', f(p.entry)) + entryKv('S/L', f(p.stop)) + entryKv('ขนาด', p.lots == null ? '-' : num(p.lots, 2) + ' ล็อต')
+      ? entryKv('ประเภท', p.type === 'Sell Stop' ? 'Sell Stop' : 'Buy Stop') + entryKv('ราคาที่ตั้ง', f(p.entry)) + entryKv('S/L', f(p.stop)) + entryKv('ขนาด', p.lots == null ? '-' : num(p.lots, 2) + ' ล็อต')
         + entryKv(`ความเสี่ยง ${num(p.risk_pct, 1)}%`, p.risk_money == null ? '-' : money(p.risk_money))
-        + `<button class="btn" data-act="copy" data-text="Buy Stop ${esc(w.symbol)} ราคา ${f(p.entry)} S/L ${f(p.stop)} ${p.lots == null ? '' : num(p.lots, 2) + ' ล็อต'}" style="width:100%;margin-top:8px">⧉ คัดลอกตัวเลข</button>`
-        + `<div class="entry-note">ตั้งเองใน MT5 แล้วโบรกเกอร์เปิดไม้ให้ทันทีที่ราคาถึง · ยกเลิกเมื่อสิ้นวัน${p.gold_filter ? ' และนอกช่วง 7–20 UTC หรือใกล้ข่าว' : ''} · คำสั่งรอเข้าทันทีที่ราคาแตะ ต่างจากกฎของบอทที่รอแท่งปิดเหนือระดับ</div>`
+        + `<button class="btn" data-act="copy" data-text="${p.type === 'Sell Stop' ? 'Sell Stop' : 'Buy Stop'} ${esc(w.symbol)} ราคา ${f(p.entry)} S/L ${f(p.stop)} ${p.lots == null ? '' : num(p.lots, 2) + ' ล็อต'}" style="width:100%;margin-top:8px">⧉ คัดลอกตัวเลข</button>`
+        + `<div class="entry-note">ตั้งเองใน MT5 แล้วโบรกเกอร์เปิดไม้ให้ทันทีที่ราคาถึง · ยกเลิกเมื่อสิ้นวัน${p.gold_filter ? ' และนอกช่วง 7–20 UTC หรือใกล้ข่าว' : ''} · คำสั่งรอเข้าทันทีที่ราคาแตะ ต่างจากกฎของบอทที่รอแท่งปิด${p.type === 'Sell Stop' ? 'ใต้' : 'เหนือ'}ระดับ</div>`
       : `<div class="entry-note" style="color:#e9e6df">ตอนนี้ยังไม่ควรตั้งคำสั่งรอ</div><div class="entry-note">${esc(p.reason || '')}</div>`;
   }
   const sc = S.scalp;
@@ -790,7 +799,7 @@ function renderEntry(s){
   scalp += '<div class="entry-note">กฎทดลอง: สวนกลับเมื่อแท่งปิดนอกกรอบ 2 ส่วนเบี่ยงเบนในตลาดไม่มีแนวโน้ม ช่วง 7–20 UTC · ทดสอบย้อนหลังได้เพียง +0.03R ต่อไม้หลังหักสเปรด จึงไม่มีปุ่มส่งคำสั่ง ใช้ประกอบการตัดสินใจเท่านั้น</div>';
   setHTML($('#entry-signal'), sig); setHTML($('#entry-pending'), pend); setHTML($('#entry-scalp'), scalp);
   const g = w && w.signal;
-  if (g && g.no !== S.seenSignal){ S.seenSignal = g.no; if (g.can) alertEntry(`สัญญาณ Trend-join #${g.no} ${w.symbol}`, `จุดเข้า ${f(g.entry)} · S/L ${f(g.stop)}`); }
+  if (g && g.no !== S.seenSignal){ S.seenSignal = g.no; if (g.can) alertEntry(`สัญญาณ Trend-join #${g.no} ${w.symbol}${g.side === 'sell' ? ' ขาย' : ''}`, `จุดเข้า ${f(g.entry)} · S/L ${f(g.stop)}`); }
   if (sc && sc.recent && sc.t !== S.seenScalp){ S.seenScalp = sc.t; alertEntry('จุดเข้าสแกลป์ M5 (ทดลอง)', `${sc.side === 'buy' ? 'ซื้อ' : 'ขาย'} ${f(sc.entry)}`); }
   if (S.tf === 'M5' && S.chartReady && Date.now() - (S.chartAt || 0) > 60000){ S.chartAt = Date.now(); loadChart(); }
   drawLines();
@@ -868,7 +877,9 @@ function renderHero(s){
   if (w.uptrend == null){ rg.hidden = true; }
   else {
     rg.hidden = false; rg.className = 'regime ' + (w.uptrend ? 'up' : 'down');
-    rg.textContent = w.uptrend ? `▲ แนวโน้มใหญ่ขาขึ้น · เหนือ SMA200 ${signed(w.sma_gap_pct, 1)}%` : `▼ แนวโน้มใหญ่ขาลง · ใต้ SMA200 ${signed(w.sma_gap_pct, 1)}% · ระบบซื้ออย่างเดียวจึงยังไม่มีสัญญาณ`;
+    const canSell = (w.sides || []).includes('sell'), canBuy = !w.sides || w.sides.includes('buy');
+    rg.textContent = w.uptrend ? `▲ แนวโน้มใหญ่ขาขึ้น · เหนือ SMA200 ${signed(w.sma_gap_pct, 1)}%` + (canBuy ? '' : ' · ระบบขายอย่างเดียวจึงยังไม่มีสัญญาณ')
+      : `▼ แนวโน้มใหญ่ขาลง · ใต้ SMA200 ${signed(w.sma_gap_pct, 1)}%` + (canSell ? ' · ฝั่งขายรอราคาหลุด Low เมื่อวาน' : ' · ระบบซื้ออย่างเดียวจึงยังไม่มีสัญญาณ');
   }
   $('.hero').classList.toggle('bear', w.uptrend === false);
 }
@@ -884,7 +895,7 @@ function renderBot(){
   line.textContent = halted() ? '⏸ หยุดส่งคำสั่งใหม่อยู่' : ea.online ? `● EA ทำงานอยู่ · heartbeat ${ago(ea.heartbeat_age_s)}`
     : ea.heartbeat_age_s == null ? '○ ยังไม่พบ EA บนกราฟ' : `○ EA ไม่ตอบสนองมา ${ago(ea.heartbeat_age_s).replace('ที่แล้ว', '')}`;
   const mode = ea.last_mode === 'DRYRUN' ? 'DryRun (ตรวจอย่างเดียว)' : ea.last_mode === 'FILLED' ? 'ส่งคำสั่งจริง' : 'ยังไม่มีรายการ';
-  setHTML($('#bot-detail'), `กลยุทธ์: Trend-join Long (รายวัน)<br>โหมด EA ล่าสุด: ${esc(mode)}<br>ความเสี่ยง: ${num(set.ea_risk_pct, 1)}% ต่อไม้ · Algo Trading ${s.connected ? (s.algo_trading ? 'เปิด' : 'ปิด') : '-'}`);
+  setHTML($('#bot-detail'), `กลยุทธ์: ${tjName(set)} (รายวัน)<br>โหมด EA ล่าสุด: ${esc(mode)}<br>ความเสี่ยง: ${num(set.ea_risk_pct, 1)}% ต่อไม้ · Algo Trading ${s.connected ? (s.algo_trading ? 'เปิด' : 'ปิด') : '-'}`);
 }
 
 /* Overview panels ----------------------------------------------------------------------- */
@@ -987,15 +998,17 @@ function renderStrategy(){
   const tj = !set.watch_enabled ? statusPill('off', 'ปิด') : !s.connected ? statusPill('warn', 'ใช้ราคา TradingView') : s.market_open ? statusPill('', 'เฝ้าอยู่') : statusPill('warn', 'ตลาดปิด');
   const lines = watch.map(w => {
     if (w.price == null) return `<div class="watchline"><b>${esc(w.symbol)}</b> อ่านราคาไม่ได้</div>`;
-    const ok = [w.uptrend, w.above, w.at_high].filter(Boolean).length;
+    const v = sideView(w), both = (w.sides || []).length > 1;
+    const ok = [v.trendOk, v.broke, v.atExt].filter(Boolean).length;
     const status = !s.connected ? 'ค่าล่าสุดก่อน MT5 ปิด' : !w.fresh ? 'ตลาดปิด' : w.ready ? (w.held ? `ครบแล้ว รอก่อน: ${w.held}` : 'ครบเงื่อนไข บอทจะออกสัญญาณรอบถัดไป') : `ครบ ${ok}/3 ข้อ`;
     return `<div class="watchline"><b data-sym="${esc(w.symbol)}" style="cursor:pointer">${esc(w.symbol)}</b> ${num(w.price, w.digits ?? 2)} · ${esc(status)}
-      <ul class="cond"><li>${mark(w.uptrend)}<span>แนวโน้มใหญ่ขาขึ้น${w.sma_gap_pct == null ? '' : ` (ห่าง SMA200 ${signed(w.sma_gap_pct, 1)}%)`}</span></li>
-      <li>${mark(w.above)}<span>${w.above ? 'ทะลุ High เมื่อวานแล้ว' : `ทะลุ High เมื่อวาน (ขาดอีก ${num(w.to_breakout, w.digits ?? 2)})`}</span></li>
-      <li>${mark(w.at_high)}<span>อยู่ที่ High ของวัน</span></li></ul></div>`;
+      ${v.none ? '<div class="tipline">ยังไม่มีค่า SMA200 จึงยังเลือกฝั่งไม่ได้</div>' : both || v.sell ? `<div class="tipline">วันนี้อ่านกฎฝั่ง${v.word}</div>` : ''}
+      <ul class="cond"><li>${mark(v.trendOk)}<span>แนวโน้มใหญ่${v.trend}${w.sma_gap_pct == null ? '' : ` (ห่าง SMA200 ${signed(w.sma_gap_pct, 1)}%)`}</span></li>
+      <li>${mark(v.broke)}<span>${v.broke ? `${v.cross} ${v.lv} เมื่อวานแล้ว` : `${v.cross} ${v.lv} เมื่อวาน (ขาดอีก ${num(w.to_breakout, w.digits ?? 2)})`}</span></li>
+      <li>${mark(v.atExt)}<span>อยู่ที่ ${v.lv} ของวัน</span></li></ul></div>`;
   }).join('');
   setHTML($('#strategy-rows'), `
-    <div class="strategyrow"><div class="srow-main"><span>Trend-join Long · รายวัน</span>${tj}</div>${lines || `<div class="watchline">${s.connected ? 'กำลังอ่านเงื่อนไข' : 'MT5 ปิดอยู่ ยังไม่เห็นเงื่อนไขตอนนี้'}</div>`}</div>
+    <div class="strategyrow"><div class="srow-main"><span>${tjName(set)} · รายวัน</span>${tj}</div>${lines || `<div class="watchline">${s.connected ? 'กำลังอ่านเงื่อนไข' : 'MT5 ปิดอยู่ ยังไม่เห็นเงื่อนไขตอนนี้'}</div>`}</div>
     <div class="strategyrow"><div class="srow-main"><span>เดย์เทรดทดสอบ · M15 <small>(${esc(set.daytrade_symbols.join(', '))})</small></span>${set.daytrade_enabled ? statusPill('warn', 'ทดสอบกระดาษ') : statusPill('off', 'ปิด')}</div></div>
     <div class="strategyrow"><div class="srow-main"><span>สแกนหุ้นสหรัฐ A/B</span>${set.stocks_enabled ? statusPill('', 'เปิด') : statusPill('off', 'ปิด')}</div></div>`);
 }
@@ -1097,9 +1110,12 @@ function renderBots(){
     <div class="statgrid">${stats.map(([l, v, c]) => `<div><small>${l}</small><b class="${c || ''}">${v}</b></div>`).join('')}</div>${cta}</div>`;
   const tjBadge = !set.watch_enabled ? 'OFF' : halted() ? 'HALTED' : s.connected && s.market_open ? 'WATCHING' : 'MARKET CLOSED';
   setHTML($('#strategy-tiles'), [
-    tile('01', 'D1', tjBadge, 'strategy-trend.webp', '', 'Trend-join Long',
-      `ซื้อตามแนวโน้ม เมื่อราคาทะลุ High เมื่อวานและอยู่ที่ High ของวัน โดยราคาปิดเมื่อวานต้องอยู่เหนือ SMA200 · ตรวจทุก ${set.watch_every_min} นาที`,
-      ['SMA200', 'BREAKOUT', `S/L ${num(set.stop_atr, 1)} ATR`, `TRAIL ${num(set.trail_atr, 1)} ATR`, 'LONG ONLY'],
+    tile('01', 'D1', tjBadge, 'strategy-trend.webp', '', tjName(set),
+      (set.sides === 'short' ? '' : 'ซื้อตามแนวโน้ม เมื่อราคาทะลุ High เมื่อวานและอยู่ที่ High ของวัน โดยราคาปิดเมื่อวานต้องอยู่เหนือ SMA200')
+        + (set.sides === 'both' ? ' · ' : '')
+        + (set.sides === 'short' || set.sides === 'both' ? 'ขายตามแนวโน้ม เมื่อราคาหลุด Low เมื่อวานและอยู่ที่ Low ของวัน โดยราคาปิดเมื่อวานต้องอยู่ใต้ SMA200' : '')
+        + ` · ตรวจทุก ${set.watch_every_min} นาที`,
+      ['SMA200', 'BREAKOUT', `S/L ${num(set.stop_atr, 1)} ATR`, `TRAIL ${num(set.trail_atr, 1)} ATR`, ({short: 'SHORT ONLY', both: 'LONG + SHORT'})[set.sides] || 'LONG ONLY'],
       [['สัญลักษณ์', esc(set.watchlist.join(', '))], ['ความเสี่ยงต่อไม้', num(set.ea_risk_pct, 1) + '%'], ['สัญญาณที่จบแล้ว', tj.closed],
        ['อัตราชนะ', pct(tj.wr, 0)], ['เฉลี่ยต่อสัญญาณ', rTxt(tj.avg), cls(tj.avg)], ['รวม', rTxt(tj.closed ? tj.total : null), cls(tj.total)]],
       '<button class="btn" data-scroll="signals">ดูสัญญาณทั้งหมด ↓</button>'),
@@ -1148,16 +1164,16 @@ function renderWhy(){
     return `<div><div class="srow-main"><b data-sym="${esc(r.symbol)}" style="cursor:pointer;font-size:13px">${esc(r.symbol)}</b>
       <span class="state ${WHY_STATE[r.code] || 'off'}">${esc(d.labels[r.code] || r.code)}</span></div>
       <div class="tipline" style="color:#e9e6df">${esc(r.reason)}</div>
-      <ul class="cond"><li>${mark(r.uptrend)}<span>แนวโน้มใหญ่ขาขึ้น (ปิดเมื่อวาน ${px(r.y_close)} · SMA200 ${px(r.sma200)})</span></li>
+      <ul class="cond"><li>${mark(r.side === 'sell' ? r.downtrend : r.uptrend)}<span>แนวโน้มใหญ่${r.side === 'sell' ? 'ขาลง' : 'ขาขึ้น'} (ปิดเมื่อวาน ${px(r.y_close)} · SMA200 ${px(r.sma200)})</span></li>
       ${r.adx_min > 0 ? `<li>${mark(r.strong)}<span>แนวโน้มแรงพอ: ADX รายวัน ${r.adx == null ? '-' : num(r.adx, 1)} (ต้อง ≥ ${num(r.adx_min, 0)})</span></li>` : ''}
-      <li>${mark(r.above)}<span>ทะลุ High เมื่อวาน ${px(r.y_high)} (ราคา ${px(r.price)})</span></li>
-      <li>${mark(r.at_high)}<span>อยู่ที่ High ของวัน ${px(r.day_high)}</span></li></ul>
+      <li>${mark(r.side === 'sell' ? r.below : r.above)}<span>${r.side === 'sell' ? 'หลุด Low' : 'ทะลุ High'} เมื่อวาน ${px(r.side === 'sell' ? r.y_low : r.y_high)} (ราคา ${px(r.price)})</span></li>
+      <li>${mark(r.side === 'sell' ? r.at_low : r.at_high)}<span>อยู่ที่ ${r.side === 'sell' ? 'Low' : 'High'} ของวัน ${px(r.side === 'sell' ? r.day_low : r.day_high)}</span></li></ul>
       <div class="small" style="margin-top:6px">ตรวจล่าสุด ${when(r.at)}${age > 900 ? ' ⚠ นานกว่า 15 นาที' : ''} · เป็นแบบนี้ตั้งแต่ ${when(r.since)} · ราคาจาก ${esc(r.source || '-')}</div>
       ${n ? `<div class="small" style="margin-top:3px">วันนี้ตรวจ ${n} รอบ: ${tally.map(([c, k]) => `${esc(d.labels[c] || c)} ${k}`).join(' · ')}</div>` : ''}</div>`;
   }).join('') : '<div class="empty">ยังไม่มีบันทึก บอทจะเริ่มบันทึกในรอบตรวจถัดไป (ทุก 5 นาที)</div>');
-  setHTML($('#why-log'), d.changes.length ? `<table><thead><tr><th>เวลา</th><th>สัญลักษณ์</th><th>สถานะ</th><th>เหตุผล</th><th class="n">ราคา</th><th class="n">High เมื่อวาน</th><th class="n">SMA200</th></tr></thead><tbody>
+  setHTML($('#why-log'), d.changes.length ? `<table><thead><tr><th>เวลา</th><th>สัญลักษณ์</th><th>สถานะ</th><th>เหตุผล</th><th class="n">ราคา</th><th class="n">${d.changes.some(r => r.side === 'sell') ? 'High / Low เมื่อวาน' : 'High เมื่อวาน'}</th><th class="n">SMA200</th></tr></thead><tbody>
     ${d.changes.map(r => `<tr><td>${when(r.at, true)}</td><td>${esc(r.symbol)}</td><td><span class="state ${WHY_STATE[r.code] || 'off'}">${esc(d.labels[r.code] || r.code)}</span></td>
-      <td style="white-space:normal;min-width:280px">${esc(r.reason)}</td><td class="n">${px(r.price)}</td><td class="n">${px(r.y_high)}</td><td class="n">${px(r.sma200)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">ยังไม่มีการเปลี่ยนสถานะ</div>');
+      <td style="white-space:normal;min-width:280px">${esc(r.reason)}</td><td class="n">${px(r.price)}</td><td class="n">${px(r.side === 'sell' ? r.y_low : r.y_high)}</td><td class="n">${px(r.sma200)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">ยังไม่มีการเปลี่ยนสถานะ</div>');
 }
 function renderSignals(rows){
   const el = $('#signals');

@@ -38,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{it.symbol:10} {it.name:18} price={special.fmt_price(it.price, it.currency):>12} "
                   f"chg={it.change_pct if it.change_pct is None else round(it.change_pct, 2)!s:>6} "
                   f"yHigh={special.fmt_price(it.yesterday_high, it.currency):>12} uptrend={it.uptrend!s:5} "
-                  f"atHOD={it.at_high_of_day!s:5} signal={it.signal!s:5} "
+                  f"atHOD={it.at_high_of_day!s:5} "
+                  + (f"yLow={special.fmt_price(it.yesterday_low, it.currency):>12} atLOD={it.at_low_of_day!s:5} " if "sell" in special.allowed_sides() else "")
+                  + f"side={it.side or '-':4} signal={it.signal!s:5} "
                   f"atr={special.fmt_price(it.atr, it.currency) if it.atr else 'n/a':>10} "
                   f"stale={'yes' if it.quote_time is None or (now - it.quote_time).total_seconds() > config.STALE_QUOTE_MIN * 60 else 'no'}"
                   + (f" | plan stop={special.fmt_price(plan.stop, it.currency)} target={special.fmt_price(plan.target, it.currency)}" if plan else "")
