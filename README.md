@@ -226,7 +226,8 @@ brings it back (send it once after an update that adds a button).
 
 `mt5_ea/SignalBotBridge.mq5` is the Expert Advisor skeleton that completes the loop:
 every `InpPollSeconds` it reads `orders.csv`, skips ids listed in `processed.txt`, checks
-age, symbol, position limits, lot step/min/max (and `InpMaxLots`), minimum stop distance
+age, symbol, position limits (`InpMaxPositions` in all, `InpMaxPerSymbol` in one symbol, 1 by
+default), lot step/min/max (and `InpMaxLots`), minimum stop distance
 and AutoTrading, then writes `results.csv` (`id, processed_utc, status, ticket, price,
 lots, message`) which the bot reports to Telegram within seconds. **The order-sending
 line is deliberately left out**: look for `>>> ADD ORDER CODE HERE <<<` in
@@ -535,9 +536,68 @@ highest price since entry, which only ever rises ("🔼" alert each time it clim
 ("⛔", with the combined result in R), after `MAX_HOLD_DAYS` trading days ("⏱"), and an
 early "⚠️" warns once if the price falls back below yesterday's high before the partial.
 Signals are followed across days; one new signal per symbol per US trading day and none
-while that symbol is still open. State: `data/special_watch_state.json`; records touched
-today: `output/special_signals_<date>.json`. GBP/USD is no longer in the default list
-because it lost money under every rule variant tested.
+while `MAX_OPEN_SIGNALS` of that symbol (1 by default) are still open. State:
+`data/special_watch_state.json`; records touched today: `output/special_signals_<date>.json`.
+GBP/USD is no longer in the default list because it lost money under every rule variant tested.
+
+### Several signals at once (`MAX_OPEN_SIGNALS`)
+
+With `MAX_OPEN_SIGNALS=3` a new signal may start while up to two earlier ones of the same symbol
+are still followed; there is still at most one new signal a day. On 10 years of gold this doubled
+the trades (43 a year instead of 20) at the same average, +0.29R, and the 215 trades it added were
+positive before 2022 (+0.21R) and after (+0.34R); the deepest run of losses grew from -15R to -28R,
+because several open trades lose together (`backtest_frequency.py`, "Research scripts" below).
+
+* Every open signal is followed at every check, oldest first, each exactly as it would be alone
+  (its own trail, half off, stop and time limit; every alert carries its number). A signal open at
+  the start of a check counts against the cap until the next check, as in the backtest.
+* At the cap the reason reads "กำลังติดตามสัญญาณ 3 ไม้ (#4, #5, #6) ครบเพดาน 3 ไม้".
+* The newest record sits under the symbol in the state file, older ones still followed under
+  `XAUUSD#<no>`; a closed older one stays for the rest of the day it closed, then leaves (its result
+  is in `signal_results.jsonl`). The confirm buttons, the dashboard's signal panel and the account
+  note ("matches / against the bot signal") use the newest open signal; the report adds
+  "ยังถืออีก N ไม้".
+* The risk gate is unchanged: at most `RISK_MAX_OPEN` positions and requests, and the day's budget
+  (loss today + the open stops + this stop <= `RISK_DAILY_LOSS_PCT`). At 1% a trade (`EA_RISK_PCT`)
+  and a 2% budget, a third trade passes only once the stops of the first two have moved toward
+  their entries.
+* The EA allows one position per symbol unless its input `InpMaxPerSymbol` is raised (since 1.11;
+  it does not matter while `InpDryRun = true`, which opens nothing).
+* `check_open_signals.py` checks it: one at a time against the committed code on random markets,
+  four signals followed by hand, every signal of random trending markets followed again on its own,
+  and the readers above.
+
+### Level notes to the owner (`LEVEL_NOTICE`)
+
+A cross of yesterday's high or low is only one of the rules, so the price can break yesterday's
+low with no signal: on 2026-12-01 gold made the day's low at 09:00 Bangkok, came back up, and
+broke yesterday's low again in the evening 0.5% above that low. With `LEVEL_NOTICE=true` (the
+default) the owner gets a note when the price crosses either level, saying why it is not a
+signal and what is still missing:
+
+```
+👀 XAUUSD หลุด Low เมื่อวาน 3,608.48 · ตอนนี้ 3,605.61
+ยังไม่ใช่สัญญาณขาย: ราคาเด้งขึ้นมาจาก Low ของวัน 3,587.26 เกิน 0.25%
+ต้องลงถึง 3,596.23 หรือต่ำกว่าจึงจะเป็นสัญญาณ
+แจ้งเฉพาะคุณ ไม่ส่งเข้ากลุ่ม
+```
+
+* The owner's chat only, never the groups, whatever `GROUP_ALERTS` and `GROUP_SELL_ALERTS` say.
+  It starts with 👀, not the 🔔 of a signal.
+* Both levels on any day: a break of yesterday's high on a sell-side day gets a note that says the
+  bot reads the sell side today. The reason comes in this order: the side, what the watch said (a
+  signal being followed, today's signal already out, the time/news filter), then the first rule
+  that fails. Under "not at the day's low/high" come the price a signal needs and the filter, if it
+  would hold one now.
+* Once per cross: after a note a level is armed again only when the price has been back on the
+  other side by `LEVEL_NOTICE_REARM_ATR` (0.25) x the daily ATR, so a price hovering on the level is
+  told once. A new trading day (17:00 New York, 05:00 Bangkok in winter) or a level more than 0.1
+  ATR from the one told starts afresh. Notes come whenever the quote is fresh, not only in the
+  signal hours.
+* No note when the same check has just sent the signal itself or the day's first ⏸.
+* State: `data/level_notices.json` (`premarket_scanner/level_notice.py`). `check_level_notice.py`
+  replays that evening, checks each text and the silent cases, the trading day, and thousands of
+  random checks against a model of the rules above.
 
 ### Both sides (`TREND_SIDES`)
 
@@ -555,7 +615,7 @@ The rules above only buy. `TREND_SIDES=short` or `both` switches on the same rul
 
 With `both` the 200-day average picks the one side that may signal each day. A signal is followed
 on its own side when the trend turns, and there is still one new signal per symbol per day and
-none while one is followed. The time and news filter applies to both sides. Everything downstream
+none while `MAX_OPEN_SIGNALS` are followed. The time and news filter applies to both sides. Everything downstream
 takes the side from the signal: the alerts (🔴 SELL, the stop above the entry), the confirm
 button and the request for the EA, the risk gate (a sell is priced at the bid and its margin is
 asked for as a sell), the dashboard (conditions, a Sell Stop as the pending-order plan, the
@@ -596,6 +656,13 @@ used in the backtest. A setup that qualifies while held back produces one "⏸" 
 day and is picked up as soon as the window reopens if it still qualifies. The backtest
 showed this layer helping gold (+0.43R to +0.55R per trade) and hurting the currency
 pairs, which is why it is not applied to them.
+
+`SESSION_UTC_START=0` and `SESSION_UTC_END=24` accept a new signal at any hour (the Friday cutoff
+and the news blackouts stay). With today's rules (both sides, ADX >= 20, the 2 ATR trail) the
+window decides little on 10 years of gold: one signal at a time, 191 trades instead of 182 and
++0.27R a trade instead of +0.29R; up to 3 open, 430 instead of 397 at +0.29R both ways. Entries
+between 20:00 and 07:00 UTC (03:00-14:00 Bangkok) averaged about 0R before 2022 and +0.35R to
++0.40R since.
 
 Manual checks:
 
@@ -909,6 +976,8 @@ overwrites that day's file.
 | `TRAIL_ATR_MULT` | `2.0` | Trailing stop distance below the highest price, in ATR. |
 | `TREND_SIDES` | `long` | Which side may signal: `long` (buy in an uptrend), `short` (sell in a downtrend, the same rules upside down) or `both` (the 200-day average picks the side). See "Both sides": on ten years of gold the sell side averaged -0.08R a trade. |
 | `GROUP_SELL_ALERTS` | `false` | `true` = sell-side alerts also reach the groups (the kinds in `GROUP_ALERTS`). Off, a sell signal and its follow-ups go to the owner only. |
+| `MAX_OPEN_SIGNALS` | `1` | How many Trend-join signals of one symbol may be followed at once; above 1 a new signal may start while earlier ones are open (still one a day). See "Several signals at once". |
+| `LEVEL_NOTICE`, `LEVEL_NOTICE_REARM_ATR` | `true`, `0.25` | A note to the owner only (👀) when the price crosses yesterday's high or low without a signal: why, and what is still missing (`premarket_scanner/level_notice.py`). A level is told again after the price has been back on the other side by this many daily ATRs, or on a new trading day. |
 | `ADX_MIN` | `20` | A new signal needs yesterday's daily ADX(14) at or above this (0 = off). With the 2 ATR trail it won 64% against 52% on 10 years of gold (`backtest_gold.py --source mt5 --days 3650`). |
 | `MAX_HOLD_DAYS` | `10` | Close what is left after this many trading days. |
 | `TRAIL_NOTIFY_ATR` | `0.5` | Alert when the trailing stop rises by this many ATR. |
@@ -976,6 +1045,7 @@ premarket_scanner/
   telegram_notify.py    Telegram Bot API client + Thai/English report formats (sections A, B, C)
   special.py            Scanner C data: currency pairs, gold, bitcoin, ATR trade plan
   special_watch.py      Scanner C watch mode: new-signal / stop / target / weakened alerts
+  level_notice.py       owner-only notes when the price crosses yesterday's high or low without a signal
   tv_webhook.py         TradingView webhook receiver (alert -> Telegram + log)
   translate.py          English -> Thai headline translation with disk cache
 special_watch_once.py   one manual Scanner C check (--status / --no-send)
@@ -998,6 +1068,8 @@ paper_once.py                     one paper pass by hand, or --status for the sa
 check_paper.py                    checks paper mode on a stand-in terminal against the rule lab, bar by bar
 check_paper_mt5.py                the same question put to the real terminal (MT5 open; reads bars only)
 check_trend_sides.py              checks TREND_SIDES: buy-only unchanged against the last buy-only commit, the sell side as its mirror
+check_level_notice.py             checks the owner's level notes: the evening of 2026-12-01, each text, random markets against a model
+check_open_signals.py             checks MAX_OPEN_SIGNALS: one at a time unchanged, several followed each as if alone, the readers
 mt5_ea/SignalBotBridge.mq5        Expert Advisor skeleton that reads requests and writes results (no order line)
 premarket_scanner/filters.py      session / Friday / news filters shared by live watch and backtest
 premarket_scanner/backtest.py     backtest engine and reports
@@ -1015,6 +1087,7 @@ None of them changes what the bot does.
 | `backtest_pullback.py` | Buy the pullback to the daily EMA20 instead of the breakout? | MT5 and Yahoo disagree; not adopted. |
 | `backtest_gold.py` | Gold only: what raises the win rate, and does the short side pay? | See the table it prints; `--source mt5 --days 3650` uses about 10 years. |
 | `backtest_gold_short.py` | Gold: can any short rule (3 regimes x slope x ADX x 2 entries x 5 exits = 120 sets) earn its place? Rules are ranked before 2022 and tested after. | None: 3 of 120 were positive before 2022, 1 stayed positive after, best +0.05R per trade. Shorts stay off. |
+| `backtest_frequency.py` | Gold: what makes the Trend-join signals come more often, and what it costs. 17 variants on top of the live settings (both sides), 10 years of MT5 hourly bars, with trades a year, the share of months with a trade, the longest wait, R before and after 2022 and positive years. The engine's `overlap`, `max_per_day` and `max_open` options were added for it. | December 2026. Live: 182 trades in 9.2 years (20 a year, a trade in 84% of months, longest wait 108 days), 60% wins, +0.29R (buys +0.43R, sells -0.07R). Faster exits, shorter holds and 4-hour bars give more trades and a lower average (4-hour: +0.03R, negative before 2022). The day-high rule and the one-a-day limit hold back almost nothing. Two changes add trades of about the same quality: up to 3 gold trades open at once (43 a year, +0.29R; the 215 added trades +0.21R before 2022 and +0.34R after, deepest drawdown -27.9R against -15.1R) and no ADX filter (29 a year, a trade in 99% of months, +0.25R; the added trades +0.06R before 2022 and +0.30R after). |
 | `backtest_gold_scalp.py` | Gold scalping on M5, both sides: EMA pullback, opening-range breakout, momentum bar, band fade (50 rule sets, cost 0.30 per round trip, ranked before 2026-03 and tested after). | None: 3 of 50 positive in the first part, 1 in both, best +0.04R / +0.02R per trade. |
 | `backtest_vembit_ema.py` | The EMA 20/50 rules written for Vembit AI Desk on gold M15, both sides: close on the right side of EMA50 plus a close crossing EMA20, out on a close back across EMA20, stop 0.30% / target 0.60%, cost 0.30 dollars per ounce per round trip (4.2 years, 7,834 trades). `--side long` and `--weekend-flat` are the two variants tried. `check_vembit_ema.py` re-checks a saved trade list against the saved bars without sharing any code. | No edge: 23% wins, -0.03R per trade after costs (+0.01R before), both sides negative. Long only: -0.015R per trade, about zero at a 0.20 cost. Flat before the weekend: -202R in total instead of -212R, worst trade -3.3R instead of -6.2R. 82% of trades end at the EMA20 exit, so the stop and target sizes decide little. |
 | `backtest_vembit_scalp.py` | A trend-pullback scalp rule set for Vembit AI Desk taken from an Instagram clip that promotes it: EMA 200 and EMA 9/21 trend, ADX and DI, session VWAP, RSI(7) crossing 40 / 60, an ATR filter; out at an EMA 21 cross, RSI 80 / 20 or ADX under 16; stop 0.15%, target 0.25%. Both sides on gold M1 (3.5 months), M5 (17 months) and M15 (4.2 years), same engine and cost unit as the row above. `check_vembit_scalp.py` re-checks a saved trade list without sharing any code. | No edge: per trade after a 0.30 cost M1 +0.01R (252 trades, give or take 0.09R), M5 -0.01R (567 trades), M15 -0.19R (548 trades, negative before costs too). Single months on M1 run from -0.11R to +0.06R per trade, so a 30-day test says little. |

@@ -513,6 +513,10 @@ def section_c(thai: bool) -> list[str]:
             continue
         chg = it.change_pct if it.change_pct is not None else 0.0
         sig = _signal_text(it, records.get(it.symbol), thai, holds.get(it.symbol))
+        others = [r for r in special_watch.open_records(state, it.symbol) if r is not records.get(it.symbol)]
+        if others:                         # MAX_OPEN_SIGNALS > 1: older signals still followed
+            tags = ", ".join(f"#{r.get('no', '-')}" for r in others)
+            sig += f" | ยังถืออีก {len(others)} ไม้ ({tags})" if thai else f" | {len(others)} more open ({tags})"
         if thai:
             move = f"ขึ้น {abs(chg):.2f}%" if chg >= 0 else f"ลง {abs(chg):.2f}%"
             trend = {True: "ขาขึ้น", False: "ขาลง", None: "ไม่ทราบ"}[it.uptrend]

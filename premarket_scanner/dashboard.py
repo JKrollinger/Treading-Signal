@@ -343,8 +343,9 @@ class Hub:
         """The Trend-join signal being followed for this symbol, and whether one click may still send it."""
         from . import special_watch
 
-        rec = special_watch.load_state().get(symbol)
-        if not rec or rec.get("status") not in special_watch.TRACKING or "entry" not in rec:
+        opens = special_watch.open_records(special_watch.load_state(), symbol)     # several with MAX_OPEN_SIGNALS > 1
+        rec = opens[-1] if opens else None                                      # the newest: the only one young enough to send
+        if not rec or "entry" not in rec:
             return None
         entry, stop = float(rec["entry"]), float(rec.get("initial_stop") or rec["stop"])
         risk = float(rec.get("risk") or abs(entry - stop))

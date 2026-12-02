@@ -85,6 +85,11 @@ class Params:
     pullback_atr: float | None = None
     pullback_days: int = 1
     entry_mode: str = "breakout"
+    # how many trades: one at a time like the live watch (False), or each signal on its own while
+    # earlier ones are still open (True); and at most ``max_per_day`` entries per day
+    overlap: bool = False
+    max_per_day: int = 1
+    max_open: int | None = None        # with overlap: at most this many trades open at once (None = no limit)
 
 
 @dataclass
@@ -269,7 +274,8 @@ def run_symbol(symbol: str, bars: pd.DataFrame, p: Params, source: str) -> Symbo
     hod, lod = -math.inf, math.inf
     y = None
     day_side: str | None = None      # "long" / "short" when today may trade, else None
-    traded_today = False
+    taken_today = 0                  # entries made today (at most p.max_per_day)
+    open_exits: list[int] = []       # with overlap: the exit bar of each trade taken (open until that bar)
     blocked_today = False            # the room filter already refused a bar today (counted once a day)
     open_until = -1
     days_tested = 0
@@ -278,7 +284,7 @@ def run_symbol(symbol: str, bars: pd.DataFrame, p: Params, source: str) -> Symbo
     for i in range(n):
         d = bar_dates[i]
         if d != cur_day:
-            cur_day, hod, lod, traded_today, blocked_today = d, -math.inf, math.inf, False, False
+            cur_day, hod, lod, taken_today, blocked_today = d, -math.inf, math.inf, 0, False
             row = daily.loc[d] if d in daily.index else None
             y = None
             if row is not None and not any(pd.isna(row[k]) for k in ("y_high", "y_low", "y_close", "y_sma", "y_atr")):
@@ -311,7 +317,9 @@ def run_symbol(symbol: str, bars: pd.DataFrame, p: Params, source: str) -> Symbo
                     day_side = trend
         hod = max(hod, highs[i])
         lod = min(lod, lows[i])
-        if i <= open_until or traded_today or day_side is None:
+        if (i <= open_until and not p.overlap) or taken_today >= p.max_per_day or day_side is None:
+            continue
+        if p.overlap and p.max_open is not None and sum(x >= i for x in open_exits) >= p.max_open:
             continue
         c = closes[i]
         is_long = day_side == "long"
@@ -407,7 +415,9 @@ def run_symbol(symbol: str, bars: pd.DataFrame, p: Params, source: str) -> Symbo
             bars.index[j_exit].isoformat(), exit_price, exit_reason, float(r), float(pct), int(j_exit - i),
             partial_price is not None, day_side,
         ))
-        traded_today, open_until = True, j_exit
+        taken_today, open_until = taken_today + 1, j_exit
+        if p.overlap:
+            open_exits = [x for x in open_exits if x >= i] + [j_exit]
 
     return SymbolResult(symbol, source, p.name, n, bars.index[0].isoformat(), bars.index[-1].isoformat(),
                         days_tested, trades, compute_metrics(trades), dict(skipped))

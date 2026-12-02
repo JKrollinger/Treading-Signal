@@ -17,9 +17,14 @@ entry, half off 1R below it, the rest trailing above the lowest price since entr
 lowered, "weakened" when the price comes back above yesterday's low. A record carries its
 ``side``; a record without one is a buy.
 
-One new signal per symbol per US trading day, and none while that symbol is still being
-followed. State lives in data/special_watch_state.json; a copy of the records touched
-today in output/special_signals_<date>.json.
+One new signal per symbol per US trading day, and none while MAX_OPEN_SIGNALS of that symbol
+(1 by default) are still being followed. State lives in data/special_watch_state.json: the
+newest record under the symbol, older ones still followed under SYMBOL#no (closed ones leave
+the day after they close; every result is in signal_results.jsonl). A copy of the records
+touched today in output/special_signals_<date>.json.
+
+With LEVEL_NOTICE on, a cross of yesterday's high or low that is not a signal gets a note to the
+owner only (level_notice.py): why it is not a signal and what is still missing.
 """
 from __future__ import annotations
 
@@ -29,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import config, decision_log, filters, special, trade_fmt
+from . import config, decision_log, filters, level_notice, special, trade_fmt
 from .special import SpecialItem, fmt_price
 from .trade_fmt import EXIT
 
@@ -133,6 +138,21 @@ def visible_records(state: dict[str, dict], day: date) -> dict[str, dict]:
                 (r.get("closed_at") or "").startswith(day.isoformat()):
             out[s] = r
     return out
+
+
+def record_keys(state: dict[str, dict], symbol: str) -> list[str]:
+    """Keys of the symbol's signal records, oldest first: the newest sits under the symbol, older ones under SYMBOL#no."""
+    keys = [k for k, r in state.items() if (k == symbol or k.startswith(symbol + "#")) and isinstance(r, dict) and "entry" in r]
+    return sorted(keys, key=lambda k: (str(state[k].get("triggered_at") or ""), k == symbol))
+
+
+def open_records(state: dict[str, dict], symbol: str) -> list[dict]:
+    """The symbol's signals being followed now, oldest first."""
+    return [state[k] for k in record_keys(state, symbol) if state[k].get("status") in TRACKING]
+
+
+def _older_key(symbol: str, rec: dict) -> str:
+    return f"{symbol}#{rec.get('no') or rec.get('triggered_at') or 'old'}"
 
 
 def holds_today(state: dict[str, dict], day: date) -> dict[str, dict]:
@@ -581,7 +601,7 @@ def run_watch(
     state_path: Path | None = None,
     thai: bool | None = None,
 ) -> list[str]:
-    """One check of the watchlist. Returns the alert messages produced (and sends them)."""
+    """One check of the watchlist. Returns the alert messages produced, the owner's level notes last (and sends them)."""
     from . import telegram_notify as tg  # local import: telegram_notify imports this module lazily too
 
     thai = tg.is_thai() if thai is None else thai
@@ -602,49 +622,13 @@ def run_watch(
         sides.append(side)
     stamp = now.isoformat(timespec="seconds")
     decisions: list[tuple] = []            # (item, code, reason): why each symbol did or did not signal
+    told: set[str] = set()                 # symbols whose new signal or first "⏸" of the day goes out at this check
+    for k in [k for k, r in state.items() if "#" in k and not k.startswith("hold:") and isinstance(r, dict)
+              and r.get("status") not in TRACKING and str(r.get("closed_at") or "")[:10] < today.isoformat()]:
+        del state[k]                       # an older signal closed before today: its result is in signal_results.jsonl
 
-    for it in items:
-        if it.price is None:
-            decisions.append((it, "no_price", "อ่านราคาของสัญลักษณ์นี้ไม่ได้"))
-            continue
-        if it.quote_time is None or now - it.quote_time > stale_after:
-            log.debug("%s: quote is stale (market closed?), skipped", it.symbol)
-            decisions.append((it, "stale", f"ราคาล่าสุดเก่าเกิน {config.STALE_QUOTE_MIN} นาที (ตลาดปิด) จึงไม่ออกสัญญาณ"))
-            continue
-        price = float(it.price)
-        rec = state.get(it.symbol)
-
-        if rec is None or rec.get("status") not in TRACKING:
-            # nothing being followed: allow one new signal per symbol per day
-            if rec is not None and rec.get("date") == today.isoformat():
-                decisions.append((it, "already_today", "วันนี้ออกสัญญาณของสัญลักษณ์นี้ไปแล้ว (วันละ 1 สัญญาณ)"))
-                continue
-            if not (it.signal and it.plan):
-                decisions.append((it, *decision_log.rule_decision(it)))
-            if it.signal and it.plan:
-                reason = filters.check_new_signal(it.symbol, now.astimezone(timezone.utc))
-                if reason:
-                    key = f"hold:{it.symbol}"
-                    if state.get(key, {}).get("date") != today.isoformat():
-                        state[key] = {"date": today.isoformat(), "reason": reason, "at": stamp, "symbol": it.symbol}
-                        add("held", fmt_held(it, reason, thai), it.side or "buy")
-                    log.info("%s: signal held back: %s", it.symbol, reason)
-                    decisions.append((it, "held", f"ครบทุกเงื่อนไข แต่ตัวกรองให้รอ: {reason}"))
-                    continue
-                rec = _record(it, now)
-                rec["no"] = next_signal_no(state_path)
-                rec["strategy_version"] = decision_log.strategy_version()
-                decisions.append((it, "signal", f"ครบทุกเงื่อนไข ออกสัญญาณ #{rec['no']} ที่ราคา {rec['entry']}"))
-                state[it.symbol] = rec
-                add("new", fmt_new(rec, thai), side_of(rec))
-                if config.EA_BRIDGE_ENABLED and it.source == "mt5":
-                    from . import telegram_commands
-                    keyboards[len(messages) - 1] = telegram_commands.signal_keyboard(it.symbol, rec["date"])
-                log.info("%s: NEW %s signal entry=%s stop=%s partial=%s", it.symbol, rec["side"], rec["entry"], rec["stop"], rec["partial_level"])
-            continue
-
-        # follow an open signal --------------------------------------------------
-        decisions.append((it, "tracking", f"กำลังติดตามสัญญาณ #{rec.get('no', '-')} ที่เปิดอยู่ จึงไม่ออกสัญญาณใหม่"))
+    def follow(rec: dict, price: float) -> None:
+        """One check of a signal being followed: the trail, half off, weakened, the stop and the time limit."""
         rec["last_price"], rec["updated_at"] = price, stamp
         d = _dir(rec)                                   # +1 buy, -1 sell
         if d > 0:
@@ -660,12 +644,12 @@ def run_watch(
             rec.update(status="stopped", closed_at=stamp, exit_price=rec["stop"], result_r=combined_r(rec, rec["stop"]))
             record_result(rec, state_path)
             add("exit", fmt_stopped(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)), side_of(rec))
-            continue
+            return
         if today > date.fromisoformat(rec["expires_on"]):
             rec.update(status="expired", closed_at=stamp, exit_price=price, result_r=combined_r(rec, price))
             record_result(rec, state_path)
             add("exit", fmt_expired(rec, price, thai, fmt_score(scoreboard(now, state_path=state_path), thai)), side_of(rec))
-            continue
+            return
         if not rec.get("partial_taken") and d * (price - rec["partial_level"]) >= 0:
             rec.update(partial_taken=True, partial_price=price, partial_at=stamp, status="partial")
             add("exit", fmt_partial(rec, price, thai), side_of(rec))
@@ -675,6 +659,69 @@ def run_watch(
         if d * (rec["stop"] - float(rec.get("last_notified_stop", rec["initial_stop"]))) >= config.TRAIL_NOTIFY_ATR * rec["atr"]:
             rec["last_notified_stop"] = rec["stop"]
             add("trail", fmt_trail(rec, thai), side_of(rec))
+
+    for it in items:
+        if it.price is None:
+            decisions.append((it, "no_price", "อ่านราคาของสัญลักษณ์นี้ไม่ได้"))
+            continue
+        if it.quote_time is None or now - it.quote_time > stale_after:
+            log.debug("%s: quote is stale (market closed?), skipped", it.symbol)
+            decisions.append((it, "stale", f"ราคาล่าสุดเก่าเกิน {config.STALE_QUOTE_MIN} นาที (ตลาดปิด) จึงไม่ออกสัญญาณ"))
+            continue
+        price = float(it.price)
+        newest = state.get(it.symbol)
+        open_keys = [k for k in record_keys(state, it.symbol) if state[k].get("status") in TRACKING]
+
+        # follow every open signal of the symbol, oldest first --------------------------
+        for k in open_keys:
+            follow(state[k], price)
+
+        # a new signal: one per symbol per day, and only while fewer than MAX_OPEN_SIGNALS are followed
+        if len(open_keys) >= config.MAX_OPEN_SIGNALS:
+            if len(open_keys) == 1:
+                reason = f"กำลังติดตามสัญญาณ #{state[open_keys[0]].get('no', '-')} ที่เปิดอยู่ จึงไม่ออกสัญญาณใหม่"
+            else:
+                tags = ", ".join(f"#{state[k].get('no', '-')}" for k in open_keys)
+                reason = (f"กำลังติดตามสัญญาณ {len(open_keys)} ไม้ ({tags}) ครบเพดาน {config.MAX_OPEN_SIGNALS} ไม้ "
+                          "จึงไม่ออกสัญญาณใหม่")
+            decisions.append((it, "tracking", reason))
+            continue
+        if newest is not None and newest.get("date") == today.isoformat():
+            decisions.append((it, "already_today", "วันนี้ออกสัญญาณของสัญลักษณ์นี้ไปแล้ว (วันละ 1 สัญญาณ)"))
+            continue
+        if not (it.signal and it.plan):
+            decisions.append((it, *decision_log.rule_decision(it)))
+            continue
+        reason = filters.check_new_signal(it.symbol, now.astimezone(timezone.utc))
+        if reason:
+            key = f"hold:{it.symbol}"
+            if state.get(key, {}).get("date") != today.isoformat():
+                state[key] = {"date": today.isoformat(), "reason": reason, "at": stamp, "symbol": it.symbol}
+                add("held", fmt_held(it, reason, thai), it.side or "buy")
+                told.add(it.symbol)
+            log.info("%s: signal held back: %s", it.symbol, reason)
+            decisions.append((it, "held", f"ครบทุกเงื่อนไข แต่ตัวกรองให้รอ: {reason}"))
+            continue
+        rec = _record(it, now)
+        rec["no"] = next_signal_no(state_path)
+        rec["strategy_version"] = decision_log.strategy_version()
+        decisions.append((it, "signal", f"ครบทุกเงื่อนไข ออกสัญญาณ #{rec['no']} ที่ราคา {rec['entry']}"))
+        if newest is not None and newest.get("status") in TRACKING:
+            state[_older_key(it.symbol, newest)] = newest          # still followed, now under its number
+        state[it.symbol] = rec
+        add("new", fmt_new(rec, thai), side_of(rec))
+        told.add(it.symbol)
+        if config.EA_BRIDGE_ENABLED and it.source == "mt5":
+            from . import telegram_commands
+            keyboards[len(messages) - 1] = telegram_commands.signal_keyboard(it.symbol, rec["date"])
+        log.info("%s: NEW %s signal entry=%s stop=%s partial=%s", it.symbol, rec["side"], rec["entry"], rec["stop"], rec["partial_level"])
+
+    notes: list[str] = []                  # level notes: the owner only, never the groups
+    if config.LEVEL_NOTICE:
+        try:
+            notes = level_notice.check(decisions, now, told, _aux_path(state_path, "level_notices.json"), thai)
+        except Exception:  # noqa: BLE001 - a note must never stop the watch
+            log.exception("level notes failed")
 
     save_state(state, state_path)
     if state_path is None:
@@ -695,4 +742,6 @@ def run_watch(
         # owner: every alert (with the confirm buttons); groups: only the kinds in GROUP_ALERTS, plain text
         for i, (m, kind, side) in enumerate(zip(messages, kinds, sides)):
             tg.send_alert(m, kind, reply_markup=keyboards.get(i), groups=side != "sell" or config.GROUP_SELL_ALERTS)
-    return messages
+        for note in notes:
+            tg.send_message(note, admin_only=True)         # the owner's chat only, whatever GROUP_ALERTS says
+    return messages + notes

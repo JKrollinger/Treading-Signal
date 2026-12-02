@@ -44,7 +44,9 @@ WHICH = "B" if "--settings-b" in sys.argv else "A"
 SCALE = float(os.environ.get("TREND_CHECK_SCALE", "1"))            # < 1: fewer random markets, and no second settings pass
 ONLY = next((a.split("=", 1)[1].split(",") for a in sys.argv[1:] if a.startswith("--only=")), [])     # e.g. --only=by_hand,both
 os.environ.update(SETTINGS[WHICH])
-os.environ.update({"CONFIRM_MAX_AGE_MIN": "25", "CONFIRM_MAX_DRIFT_R": "0.4", "TREND_SIDES": "long", "ALERT_STYLE": "compact", "STALE_QUOTE_MIN": "30", "SPECIAL_DATA_SOURCE": "mt5",
+os.environ.update({"LEVEL_NOTICE": "false",              # the owner's level notes came later: check_level_notice.py
+                   "MAX_OPEN_SIGNALS": "1",              # one signal at a time, as at BASE; several at once: check_open_signals.py
+                   "CONFIRM_MAX_AGE_MIN": "25", "CONFIRM_MAX_DRIFT_R": "0.4", "TREND_SIDES": "long", "ALERT_STYLE": "compact", "STALE_QUOTE_MIN": "30", "SPECIAL_DATA_SOURCE": "mt5",
                    "EA_BRIDGE_ENABLED": "false", "ATR_PERIOD": "14", "EA_RISK_PCT": "1.0", "EA_TP_R": "1.0"})
 
 import importlib  # noqa: E402
@@ -710,7 +712,7 @@ def check_requests(new: dict, tmp: Path) -> str:
     expect("confirm, sell: the margin is asked for as a sell at the bid", [a for a in term.asked if a[0] == "margin"], [("margin", 1, 0.25, 4000.0)])
     expect("confirm, sell: the reply", text.splitlines()[:3], ["📝 ส่งรายการสั่งขายให้ EA แล้ว: ทองคำสปอต (XAUUSD) 🔴 SELL 0.25 ล็อต",
                                                               "➡️ ราคาอ้างอิง 4000 | 🔺 S/L 4040 | 🔻 T/P 3960", "ความเสี่ยงประมาณ 1,000.00 USD (1.00% ของเงิน 100,000 USD)"])
-    expect("confirm, sell: the open signals list names the side", commands.open_signals_th(), ["• Scanner C: ทองคำสปอต (XAUUSD) 🔴 SELL ➡️ เข้า 4,000.00"])
+    expect("confirm, sell: the open signals list names the side", commands.open_signals_th(), ["• Scanner C: #7 ทองคำสปอต (XAUUSD) 🔴 SELL ➡️ เข้า 4,000.00"])
 
     # the same signal upside down: a buy at 4,192 with its stop at 4,152, the market at its entry
     term.ask, term.bid = 4192.3, 4192.0

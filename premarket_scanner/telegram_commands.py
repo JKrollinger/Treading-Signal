@@ -204,11 +204,13 @@ def open_signals_th() -> list[str]:
         state = special_watch.load_state()
     except Exception:  # noqa: BLE001
         state = {}
-    for sym, rec in state.items():
+    for key, rec in sorted(state.items(), key=lambda kv: str(kv[1].get("triggered_at") or "") if isinstance(kv[1], dict) else ""):
         if isinstance(rec, dict) and rec.get("status") in special_watch.TRACKING:
             side = special_watch.side_of(rec)
+            sym = rec.get("symbol") or key.split("#", 1)[0]      # older signals still followed sit under SYMBOL#no
             name = special.display_name(sym, True)
-            out.append(f"• Scanner C: {name} ({sym}) {trade_fmt.badge(side)} {trade_fmt.ENTRY} "
+            tag = f"#{rec['no']} " if rec.get("no") else ""
+            out.append(f"• Scanner C: {tag}{name} ({sym}) {trade_fmt.badge(side)} {trade_fmt.ENTRY} "
                        f"เข้า {special_watch._px(rec['entry'])}")
     try:
         paper = daytrade._load(None)

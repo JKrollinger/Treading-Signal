@@ -194,6 +194,17 @@ if TREND_SIDES not in ("long", "short", "both"):
 # Sell-side alerts of Scanner C go to the owner only; true = the groups in TELEGRAM_EXTRA_CHAT_IDS get them too
 # (the kinds in GROUP_ALERTS). Switching the sell side on is one decision, telling other people another.
 GROUP_SELL_ALERTS: bool = _env_bool("GROUP_SELL_ALERTS", False)
+# A note to the owner (never the groups) when the price crosses yesterday's high or low, with why it is not a
+# signal and what is still missing (level_notice.py). A level is told once, then again only after the price has
+# been back on the other side of it by LEVEL_NOTICE_REARM_ATR x the daily ATR, or on a new trading day.
+LEVEL_NOTICE: bool = _env_bool("LEVEL_NOTICE", True)
+LEVEL_NOTICE_REARM_ATR: float = _env_float("LEVEL_NOTICE_REARM_ATR", 0.25)
+if LEVEL_NOTICE_REARM_ATR < 0:
+    LEVEL_NOTICE_REARM_ATR = 0.25
+# How many Trend-join signals of one symbol may be followed at once. 1 = no new signal while one is followed (the
+# rule until 2026-12); more = a new signal may start while earlier ones are still open, still one a day. On 10 years
+# of gold, up to 3 at once doubled the trades at the same average and deepened the drawdown (backtest_frequency.py).
+MAX_OPEN_SIGNALS: int = max(1, _env_int("MAX_OPEN_SIGNALS", 1))
 MAX_HOLD_DAYS: int = _env_int("MAX_HOLD_DAYS", 10)
 TRAIL_NOTIFY_ATR: float = _env_float("TRAIL_NOTIFY_ATR", 0.5)   # alert when the stop rises this many ATR
 STALE_QUOTE_MIN: int = _env_int("STALE_QUOTE_MIN", 30)    # ignore quotes older than this (market closed)

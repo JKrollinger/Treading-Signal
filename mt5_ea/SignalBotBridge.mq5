@@ -22,13 +22,14 @@
 //| AutoTrading button. Use a DEMO account first.                     |
 //+------------------------------------------------------------------+
 #property copyright "Signal Bot"
-#property version   "1.10"
+#property version   "1.11"
 #property strict
 
 #include <Trade\Trade.mqh>
 CTrade trade;
 
 input int    InpMaxPositions  = 3;      // max open positions in total
+input int    InpMaxPerSymbol  = 1;      // max open positions in one symbol (1 = one at a time; the bot's MAX_OPEN_SIGNALS)
 input int    InpMaxAgeMinutes = 15;     // ignore requests older than this
 input int    InpPollSeconds   = 5;      // how often to read orders.csv
 input ulong  InpMagic         = 20261022; // magic number for orders of this EA
@@ -155,14 +156,15 @@ bool IsHalted()
    return(line == "1");
   }
 
-bool HasPosition(string symbol)
+int PositionsIn(string symbol)
   {
+   int n = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
-      if(ticket > 0 && PositionGetString(POSITION_SYMBOL) == symbol) return(true);
+      if(ticket > 0 && PositionGetString(POSITION_SYMBOL) == symbol) n++;
      }
-   return(false);
+   return(n);
   }
 
 //+------------------------------------------------------------------+
@@ -186,8 +188,8 @@ void HandleRequest(string id, string createdUtc, string symbol, string side,
      { WriteResult(id, "REJECTED", 0, 0, lots, "symbol not found at this broker"); return; }
    if(PositionsTotal() >= InpMaxPositions)
      { WriteResult(id, "REJECTED", 0, 0, lots, "max open positions reached"); return; }
-   if(HasPosition(symbol))
-     { WriteResult(id, "REJECTED", 0, 0, lots, "position already open in " + symbol); return; }
+   if(PositionsIn(symbol) >= MathMax(InpMaxPerSymbol, 1))
+     { WriteResult(id, "REJECTED", 0, 0, lots, (InpMaxPerSymbol <= 1 ? "position already open in " : "max positions open in ") + symbol); return; }
 
    // normalise the lot size to the broker's rules and the hard cap
    double vmin  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);

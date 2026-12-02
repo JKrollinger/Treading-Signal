@@ -126,13 +126,18 @@ def _bkk(iso_or_dt) -> str:
 
 
 def _signal_note(symbol: str, thai: bool, side=None) -> str:
-    """Mention the bot's own open signal for this symbol, if there is one: the position goes with it or against it."""
+    """Mention the bot's own open signal for this symbol, if there is one: the position goes with it or against it.
+
+    With several open (MAX_OPEN_SIGNALS), the newest one on the position's side is named, else the newest.
+    """
     try:
         from . import special_watch
-        rec = special_watch.load_state().get(symbol)
+        opens = special_watch.open_records(special_watch.load_state(), symbol)
     except Exception:  # noqa: BLE001
-        rec = None
-    if rec and rec.get("status") in special_watch.TRACKING:
+        opens = []
+    same = [r for r in opens if side is not None and trade_fmt.is_sell(side) == (special_watch.side_of(r) == "sell")]
+    rec = (same or opens or [None])[-1]
+    if rec:
         t = datetime.fromisoformat(rec["triggered_at"]).astimezone(BKK).strftime("%d/%m %H:%M")
         if side is not None and trade_fmt.is_sell(side) != (special_watch.side_of(rec) == "sell"):
             return f" (สวนทางกับสัญญาณบอทเมื่อ {t} น. ไทย)" if thai else f" (against the bot signal of {t} Bangkok)"
